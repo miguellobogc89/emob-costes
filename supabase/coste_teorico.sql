@@ -221,3 +221,117 @@ $$;
 
 grant execute on function public.teo_zona(text), public.teo_estado(), public.teo_control_mes(int, int) to authenticated;
 revoke execute on function public.teo_estado(), public.teo_control_mes(int, int) from anon, public;
+
+-- =====================================================================
+--  Fase 2: réplica exacta del mensual del Excel (2026-11.xlsm, hoja SUMMARY)
+--  Mismas fuentes y mismas reglas, aunque algunas sean discutibles; ver el
+--  análisis del Excel. Las mejoras irán aparte, sin tocar esta réplica.
+-- =====================================================================
+alter table public.teo_rs add column if not exists cups20 text;           -- LEFT(CUPS, 20), como la columna W de «CUPs XC v3»
+alter table public.teo_evos_horas add column if not exists kwh_ini_100 float8[];  -- kWh por hora de inicio de las sesiones con potencia nominal ≥ 100 kW
+
+-- Viernes Santo: el Excel lo trata como festivo (la Circular 3/2020 no, por no tener fecha fija)
+insert into public.teo_festivos (fecha, nombre) values
+  ('2025-04-18', 'Viernes Santo (como en el Excel)'), ('2026-04-03', 'Viernes Santo (como en el Excel)'),
+  ('2027-03-26', 'Viernes Santo (como en el Excel)')
+on conflict (fecha) do nothing;
+
+insert into public.teo_parametros (clave, valor, descripcion) values
+  ('bono_social_filas', 2206, 'Filas a las que el Excel aplica el bono social (rango fijo E4:E2209 de la hoja de potencia, incluidas filas vacías)'),
+  ('venta_dia_menor100',   0.43,  'Precio de venta por kWh de día (7–23 h) si la potencia nominal es < 100 kW. Valor del Excel'),
+  ('venta_dia_100',        0.55,  'Precio de venta por kWh de día (7–23 h) si la potencia nominal es ≥ 100 kW. Valor del Excel'),
+  ('venta_noche_menor100', 0.366, 'Precio de venta por kWh de noche si la potencia nominal es < 100 kW. Valor del Excel'),
+  ('venta_noche_100',      0.468, 'Precio de venta por kWh de noche si la potencia nominal es ≥ 100 kW. Valor del Excel'),
+  ('peaje_pot_defecto_p1', 2.56, 'Peaje + cargo de potencia P1 (€/kW·año) si la tarifa no está en la tabla. Valor del Excel'),
+  ('peaje_pot_defecto_p2', 2.5,  'Peaje + cargo de potencia P2 por defecto. Valor del Excel'),
+  ('peaje_pot_defecto_p3', 0.66, 'Peaje + cargo de potencia P3 por defecto. Valor del Excel'),
+  ('peaje_pot_defecto_p4', 0.57, 'Peaje + cargo de potencia P4 por defecto. Valor del Excel'),
+  ('peaje_pot_defecto_p5', 0.34, 'Peaje + cargo de potencia P5 por defecto. Valor del Excel'),
+  ('peaje_pot_defecto_p6', 0.34, 'Peaje + cargo de potencia P6 por defecto. Valor del Excel')
+on conflict (clave) do nothing;
+
+-- Las líneas del SUMMARY mensual del Excel para un mes.
+--  Energía: kWh de cada nº de serie por periodo (sesión entera en su hora de inicio; calendario de la península para todo;
+--           sábados, domingos y festivos P6) × precio del contrato de su CUPS; si un periodo no tiene precio, el de por defecto.
+--  CUPS de cada nº de serie: el de Salesforce («CUPs XC v3»), como el Excel.
+--  Potencia: CUPS de los contratos × peajes y cargos de su tarifa / 365 × días del mes.
+create or replace function public.teo_replica_mes(p_anio int, p_mes int)
+returns jsonb language sql stable security definer set search_path = public as $$
+  with
+  par as (select
+      max(valor) filter (where clave = 'pe_defecto_p1') d1, max(valor) filter (where clave = 'pe_defecto_p2') d2,
+      max(valor) filter (where clave = 'pe_defecto_p3') d3, max(valor) filter (where clave = 'pe_defecto_p4') d4,
+      max(valor) filter (where clave = 'pe_defecto_p5') d5, max(valor) filter (where clave = 'pe_defecto_p6') d6,
+      max(valor) filter (where clave = 'peaje_pot_defecto_p1') q1, max(valor) filter (where clave = 'peaje_pot_defecto_p2') q2,
+      max(valor) filter (where clave = 'peaje_pot_defecto_p3') q3, max(valor) filter (where clave = 'peaje_pot_defecto_p4') q4,
+      max(valor) filter (where clave = 'peaje_pot_defecto_p5') q5, max(valor) filter (where clave = 'peaje_pot_defecto_p6') q6,
+      max(valor) filter (where clave = 'autoconsumo_w') auto_w,
+      max(valor) filter (where clave = 'bono_social_dia') bono_dia, max(valor) filter (where clave = 'bono_social_filas') bono_filas,
+      max(valor) filter (where clave = 'alquiler_3td') alq3, max(valor) filter (where clave = 'alquiler_6td') alq6,
+      max(valor) filter (where clave = 'venta_dia_menor100') vd, max(valor) filter (where clave = 'venta_dia_100') vd100,
+      max(valor) filter (where clave = 'venta_noche_menor100') vn, max(valor) filter (where clave = 'venta_noche_100') vn100,
+      extract(day from (make_date(p_anio, p_mes, 1) + interval '1 month' - interval '1 day'))::numeric dias
+    from public.teo_parametros),
+  h as (select th.serial, th.dia_tipo, (x.i - 1)::int hora, x.ini::numeric ini, coalesce(x.alta, 0)::numeric alta
+        from public.teo_evos_horas th
+        cross join lateral unnest(th.kwh_ini, coalesce(th.kwh_ini_100, array_fill(0::float8, array[24]))) with ordinality as x(ini, alta, i)
+        where th.anio = p_anio and th.mes = p_mes),
+  hp as (select h.*, case when h.dia_tipo = 'F' then 6 else c.periodo end periodo, (h.hora between 7 and 22) dia
+         from h left join public.teo_calendario c on c.zona = 'peninsula' and c.mes = p_mes and c.hora = h.hora),
+  ser as (select serial, sum(ini) kwh,
+                 sum(ini) filter (where periodo = 1) k1, sum(ini) filter (where periodo = 2) k2, sum(ini) filter (where periodo = 3) k3,
+                 sum(ini) filter (where periodo = 4) k4, sum(ini) filter (where periodo = 5) k5, sum(ini) filter (where periodo = 6) k6,
+                 sum(case when dia then (ini - alta) * par.vd + alta * par.vd100 else (ini - alta) * par.vn + alta * par.vn100 end) ingresos
+          from hp, par group by serial),
+  pre as (select s.*, coalesce(r.rs_pct, 0) / 100 rs, (t.cups20 is not null) con_contrato,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p1, 0) = 0 then par.d1 else t.pe_p1 end e1,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p2, 0) = 0 then par.d2 else t.pe_p2 end e2,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p3, 0) = 0 then par.d3 else t.pe_p3 end e3,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p4, 0) = 0 then par.d4 else t.pe_p4 end e4,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p5, 0) = 0 then par.d5 else t.pe_p5 end e5,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p6, 0) = 0 then par.d6 else t.pe_p6 end e6
+          from ser s cross join par
+          left join public.teo_rs r on r.numero_serie = s.serial
+          left join public.teo_contratos t on t.cups20 = r.cups20),
+  cos as (select pre.*,
+                 coalesce(k1, 0) * e1 + coalesce(k2, 0) * e2 + coalesce(k3, 0) * e3 + coalesce(k4, 0) * e4 + coalesce(k5, 0) * e5 + coalesce(k6, 0) * e6 energia,
+                 case when kwh = 0 then 0 else (e4 + e5 + e6) / 3 * par.auto_w / 1000 * 24 * par.dias end autoconsumo,
+                 rs * ingresos revenue_share
+          from pre, par),
+  pot as (select sum((coalesce(c.pot_p1, 0) * coalesce(nullif(p1.valor, 0), par.q1) + coalesce(c.pot_p2, 0) * coalesce(nullif(p2.valor, 0), par.q2)
+                    + coalesce(c.pot_p3, 0) * coalesce(nullif(p3.valor, 0), par.q3) + coalesce(c.pot_p4, 0) * coalesce(nullif(p4.valor, 0), par.q4)
+                    + coalesce(c.pot_p5, 0) * coalesce(nullif(p5.valor, 0), par.q5) + coalesce(c.pot_p6, 0) * coalesce(nullif(p6.valor, 0), par.q6))
+                    / 365 * par.dias) potencia,
+                 sum(case when c.tarifa = '3.0TDVE' then par.alq3 when c.tarifa in ('6.1TDVE', '6.2TD') then par.alq6 else 0 end) alquiler
+          from public.teo_contratos c cross join par
+          left join public.teo_peajes p1 on p1.tarifa = c.tarifa and p1.concepto = 'potencia' and p1.periodo = 1
+          left join public.teo_peajes p2 on p2.tarifa = c.tarifa and p2.concepto = 'potencia' and p2.periodo = 2
+          left join public.teo_peajes p3 on p3.tarifa = c.tarifa and p3.concepto = 'potencia' and p3.periodo = 3
+          left join public.teo_peajes p4 on p4.tarifa = c.tarifa and p4.concepto = 'potencia' and p4.periodo = 4
+          left join public.teo_peajes p5 on p5.tarifa = c.tarifa and p5.concepto = 'potencia' and p5.periodo = 5
+          left join public.teo_peajes p6 on p6.tarifa = c.tarifa and p6.concepto = 'potencia' and p6.periodo = 6
+          where c.fecha_inicio is null or c.fecha_inicio <= make_date(p_anio, p_mes, 1) + 31),
+  ene as (select coalesce(sum(kwh), 0) total, coalesce(sum(kwh) filter (where upper(cpo) like 'MOE%'), 0) otros
+          from public.evos_agg where anio = p_anio and mes = p_mes),
+  t as (select coalesce(sum(energia), 0) energia, coalesce(sum(autoconsumo), 0) autoconsumo, coalesce(sum(revenue_share), 0) rs,
+               coalesce(sum(ingresos), 0) ingresos, coalesce(sum(kwh), 0) kwh, count(*) series,
+               count(*) filter (where not con_contrato) series_sin_precio, coalesce(sum(kwh) filter (where not con_contrato), 0) kwh_sin_precio
+        from cos),
+  l as (select t.*, pot.potencia, pot.alquiler, par.bono_filas * par.bono_dia * par.dias bono, ene.total, ene.otros, par.dias
+        from t, pot, par, ene)
+  select jsonb_build_object(
+    'anio', p_anio, 'mes', p_mes, 'dias', l.dias,
+    'energia_total', round(l.total, 1), 'energia_cpo', round(l.total - l.otros, 1), 'energia_otros_cpo', round(l.otros, 1),
+    'kwh_calculados', round(l.kwh, 1),
+    'coste_energia', round(l.energia, 2), 'bono_social', round(l.bono, 2), 'alquiler', round(l.alquiler, 2),
+    'autoconsumo', round(l.autoconsumo, 2), 'revenue_share', round(l.rs, 2), 'potencia', round(l.potencia, 2), 'canon_fijo', 0,
+    'total_coste_energia', round(l.energia + l.bono + l.alquiler + l.autoconsumo, 2),
+    'total_coste_variable', round(l.energia + l.bono + l.alquiler + l.autoconsumo + l.rs, 2),
+    'total_coste', round(l.energia + l.bono + l.alquiler + l.autoconsumo + l.rs + l.potencia, 2),
+    'ingresos', round(l.ingresos, 2), 'margen', round(l.ingresos - (l.energia + l.bono + l.alquiler + l.autoconsumo + l.rs + l.potencia), 2),
+    'series', l.series, 'series_sin_precio', l.series_sin_precio, 'kwh_sin_precio', round(l.kwh_sin_precio, 1),
+    'sin_potencia_nominal', (select count(*) from public.teo_evos_horas where anio = p_anio and mes = p_mes and kwh_ini_100 is null)
+  ) from l;
+$$;
+grant execute on function public.teo_replica_mes(int, int) to authenticated;
+revoke execute on function public.teo_replica_mes(int, int) from anon, public;

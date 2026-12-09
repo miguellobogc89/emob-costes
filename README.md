@@ -28,6 +28,8 @@ y los contratos de cada CUPS, sin facturas. Sus tablas empiezan por `teo_` y no 
 - Al subir evOS se guarda además la energía por hora (toda en la hora de inicio, como el Excel, y repartida
   entre inicio y fin de carga). Los ficheros subidos antes del módulo hay que volver a subirlos.
 - *Cargar datos → Coste teórico · datos base* enseña qué hay cargado y la energía de cada mes por periodo.
+- Fase 2: `teo_replica_mes(año, mes)` calcula las líneas del SUMMARY mensual del Excel con sus mismas reglas.
+  Probada con las sesiones del 1 al 22/11/2026: da las mismas cifras que el Excel, al céntimo.
 
 ## Correcciones
 Sección *Correcciones*: reglas que cambian cómo cuentan algunas filas, sin tocar el dato original.

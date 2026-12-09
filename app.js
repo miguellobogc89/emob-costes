@@ -1523,13 +1523,22 @@ async function cargarEstadoTeo() {
 }
 async function verControlTeo(anio, mes) {
   $('#teoControl').textContent = 'Calculando…';
-  const c = await seguro(() => SB.rpc('teo_control_mes', { p_anio: anio, p_mes: mes }));
+  const [c, x] = await Promise.all([seguro(() => SB.rpc('teo_control_mes', { p_anio: anio, p_mes: mes })), seguro(() => SB.rpc('teo_replica_mes', { p_anio: anio, p_mes: mes }))]);
   if (!c) { $('#teoControl').textContent = ''; return; }
+  const LIN = [['energia_total', 'TOTAL ENERGY (kWh)', 0, 1], ['energia_cpo', 'ENERGY CPO (kWh)', 0], ['energia_otros_cpo', 'OTHER CPO · Moeve (kWh)', 0],
+    ['total_coste', 'TOTAL COST', 2, 1], ['total_coste_variable', 'TOTAL VARIABLE COST', 2], ['total_coste_energia', 'TOTAL ENERGY COST', 2],
+    ['coste_energia', 'Energy Cost', 2], ['bono_social', 'Bono social', 2], ['alquiler', 'Alquiler Equipo', 2], ['autoconsumo', 'Autoconsumo', 2],
+    ['revenue_share', 'TOTAL REV. SHARE', 2], ['potencia', 'TOTAL POWER', 2], ['canon_fijo', 'TOTAL FIXED CANON', 2],
+    ['ingresos', 'TOTAL REVENUES (teórico evOS)', 2, 1], ['margen', 'TOTAL GM', 2, 1]];
+  const rep = x ? `<h4 class="mini-h">Réplica del SUMMARY mensual del Excel</h4>` +
+    (x.sin_potencia_nominal ? `<p class="note">Hay ${fN(x.sin_potencia_nominal)} filas de este mes subidas sin la potencia nominal: vuelve a subir sus ficheros de evOS para que los ingresos y el revenue share salgan como en el Excel.</p>` : '') +
+    `<div class="tbl-wrap"><table class="tbl"><tbody>${LIN.map(([k, t, d, b]) => `<tr><td>${b ? `<b>${t}</b>` : t}</td><td class="num">${b ? `<b>${fN(x[k], d)}</b>` : fN(x[k], d)}</td></tr>`).join('')}</tbody></table></div>` +
+    `<p class="muted sm">${fN(x.series)} nº de serie con sesiones; ${fN(x.series_sin_precio)} sin precio de contrato (${fN(x.kwh_sin_precio)} kWh a precio por defecto, como en el Excel).</p>` : '';
   const per = (c.periodos || []).map((p) => `<tr><td>${p.periodo ? 'P' + p.periodo : 'sin calendario'}</td><td class="num">${fN(p.kwh_inicio)}</td><td class="num">${fN(p.kwh_repartido)}</td></tr>`).join('');
   const zonas = (c.zonas || []).map((z) => `${esc(z.zona)} ${fN(z.kwh)} kWh${z.con_calendario ? '' : ' (sin calendario)'}`).join(' · ');
   $('#teoControl').innerHTML = `<b>${MESES_TXT[mes - 1]} ${anio}</b> · evOS ${fN(c.kwh_evos)} kWh · por hora ${fN(c.kwh_horas)} kWh` +
     `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Periodo</th><th class="num">kWh · hora de inicio (Excel)</th><th class="num">kWh · repartido</th></tr></thead><tbody>${per}</tbody></table></div>` +
-    `Zonas: ${zonas || '—'}<br>NNSS: <b>${fN(c.nnss_kwh)}</b> kWh, con contrato ${fN(c.nnss_kwh_con_contrato)} · sin CUPS ${fN(c.nnss_kwh_sin_cups)} · no NNSS: ${fN(c.no_nnss_kwh)} kWh`;
+    `Zonas: ${zonas || '—'}<br>NNSS: <b>${fN(c.nnss_kwh)}</b> kWh, con contrato ${fN(c.nnss_kwh_con_contrato)} · sin CUPS ${fN(c.nnss_kwh_sin_cups)} · no NNSS: ${fN(c.no_nnss_kwh)} kWh` + rep;
 }
 async function cargarLotesEvos() {
   const l = await seguro(() => SB.select('evos_lotes', { select: 'id,archivo,desde,hasta,sesiones,kwh,fecha,usuario_email', order: 'desde.desc', limit: 1000 }));

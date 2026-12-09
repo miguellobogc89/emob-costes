@@ -372,11 +372,13 @@ async function leerEvos(nombre, datos, log, festivos = null) {
     if (horas) {
       const ch = [anio, mes, punto].join('\u001f');
       let h = horas.get(ch);
-      if (!h) horas.set(ch, h = { anio, mes, punto, serial, cp, L: { ini: Array(24).fill(0), rep: Array(24).fill(0) }, F: { ini: Array(24).fill(0), rep: Array(24).fill(0) } });
+      if (!h) horas.set(ch, h = { anio, mes, punto, serial, cp, L: { ini: Array(24).fill(0), rep: Array(24).fill(0), alta: Array(24).fill(0) }, F: { ini: Array(24).fill(0), rep: Array(24).fill(0), alta: Array(24).fill(0) } });
       // fin de la carga; si no viene, fin de sesión; si tampoco, inicio + duración
       let fin = fechaEvos(r[c.finCarga])?.ts || fechaEvos(r[c.finSes])?.ts || null;
       if (!fin && seg > 0) { const m0 = _minutos(f.ts); if (m0 != null) fin = new Date((m0 + seg / 60) * 60000).toISOString().replace('T', ' ').slice(0, 19); }
       if (sumarHoras(h, kwh, f.ts, fin, festivos)) conFin++;
+      // sesiones de potencia nominal ≥ 100 kW por hora de inicio (el Excel les pone otro precio de venta)
+      if (pot != null && pot >= 100) { const m0 = _minutos(f.ts); if (m0 != null) h[_tipoDia(m0, festivos)].alta[new Date(m0 * 60000).getUTCHours()] += kwh; }
     }
     n++; kwhT += kwh; impT += imp;
   }
@@ -386,7 +388,7 @@ async function leerEvos(nombre, datos, log, festivos = null) {
       (dup ? ` · ${dup} sesiones repetidas omitidas` : '') + (malas ? ` · ${malas} filas sin fecha o energía` : ''));
   const r4 = (v) => Math.round(v * 10000) / 10000;
   const porHora = horas ? [...horas.values()].flatMap((h) => ['L', 'F'].filter((t) => h[t].ini.some((v) => v) || h[t].rep.some((v) => v))
-    .map((t) => ({ anio: h.anio, mes: h.mes, punto: h.punto, serial: h.serial, cp: h.cp, dia_tipo: t, kwh_ini: h[t].ini.map(r4), kwh_rep: h[t].rep.map(r4) }))) : null;
+    .map((t) => ({ anio: h.anio, mes: h.mes, punto: h.punto, serial: h.serial, cp: h.cp, dia_tipo: t, kwh_ini: h[t].ini.map(r4), kwh_rep: h[t].rep.map(r4), kwh_ini_100: h[t].alta.map(r4) }))) : null;
   if (horas && n && conFin < n) log(`  · ${nombre}: ${fN(n - conFin)} sesiones sin hora de fin; su energía cuenta entera en la hora de inicio`);
   return { nombre, sesiones: n, kwh: kwhT, importe: impT, dias: listaDias, agg: [...agg.values()].map(redondea), porDia: [...dias.values()].map(redondea), porHora };
 }
