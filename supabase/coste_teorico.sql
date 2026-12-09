@@ -354,3 +354,114 @@ returns jsonb language sql stable security definer set search_path = public as $
 $$;
 grant execute on function public.teo_real_anio(int) to authenticated;
 revoke execute on function public.teo_real_anio(int) from anon, public;
+
+-- =====================================================================
+--  Control de precios: lo facturado por Endesa frente a lo negociado (maestro de Flo)
+--  Una fila por factura vigente de baja tensión (las de media tensión en PDF no traen precios).
+--  Mes de la factura = mes de su fecha fin (como «mes de consumo»).
+-- =====================================================================
+create table if not exists public.teo_precios_factura (
+  huella text primary key, cups20 text, id_factura text, estado text, tarifa text,
+  fecha_desde date, fecha_hasta date, fecha_emision date, anio int, mes int, dias int,
+  kwh_p1 numeric, kwh_p2 numeric, kwh_p3 numeric, kwh_p4 numeric, kwh_p5 numeric, kwh_p6 numeric,
+  imp_energia numeric, imp_potencia numeric,
+  pe_p1 numeric, pe_p2 numeric, pe_p3 numeric, pe_p4 numeric, pe_p5 numeric, pe_p6 numeric,   -- precio energía €/kWh
+  kw_p1 numeric, kw_p2 numeric, kw_p3 numeric, kw_p4 numeric, kw_p5 numeric, kw_p6 numeric,   -- potencia contratada kW
+  pp_p1 numeric, pp_p2 numeric, pp_p3 numeric, pp_p4 numeric, pp_p5 numeric, pp_p6 numeric    -- precio potencia €/kW·año
+);
+create index if not exists teo_precios_factura_idx on public.teo_precios_factura (anio, cups20);
+alter table public.teo_precios_factura enable row level security;
+drop policy if exists teo_pf_leer on public.teo_precios_factura;
+create policy teo_pf_leer on public.teo_precios_factura for select to authenticated using (true);
+revoke all on public.teo_precios_factura from anon;
+grant select on public.teo_precios_factura to authenticated;
+
+create or replace function public.teo_num(t text) returns numeric language sql immutable as $$
+  select case when btrim(t) ~ '^-?[0-9]+([.,][0-9]+)?$' then replace(btrim(t), ',', '.')::numeric end;
+$$;
+
+-- Se rehace entera al subir facturas
+create or replace function public.teo_refrescar_precios_factura()
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.teo_precios_factura where true;
+  insert into public.teo_precios_factura
+  with pos as (
+    select c.id, array_agg(array_position(c.columnas, u.n) - 1 order by u.o) p
+    from public.cabeceras c
+    cross join unnest(array['PRECIO ENERGÍA 1','PRECIO ENERGÍA 2','PRECIO ENERGÍA 3','PRECIO ENERGÍA 4','PRECIO ENERGÍA 5','PRECIO ENERGÍA 6',
+      'CANTIDAD (KW) POTENCIA CONTRATADA 1','CANTIDAD (KW) POTENCIA CONTRATADA 2','CANTIDAD (KW) POTENCIA CONTRATADA 3',
+      'CANTIDAD (KW) POTENCIA CONTRATADA 4','CANTIDAD (KW) POTENCIA CONTRATADA 5','CANTIDAD (KW) POTENCIA CONTRATADA 6',
+      'PRECIO POTENCIA CONTRATADA 1','PRECIO POTENCIA CONTRATADA 2','PRECIO POTENCIA CONTRATADA 3',
+      'PRECIO POTENCIA CONTRATADA 4','PRECIO POTENCIA CONTRATADA 5','PRECIO POTENCIA CONTRATADA 6']) with ordinality u(n, o)
+    where 'PRECIO ENERGÍA 1' = any(c.columnas)
+    group by c.id),
+  f as (
+    select f.*, (select array_agg(public.teo_num(f.valores ->> x) order by o) from unnest(pos.p) with ordinality v(x, o)) v
+    from public.facturas_ok f join pos on pos.id = f.cabecera_id
+    where f.estado in ('N', 'R') and f.cups is not null and f.fecha_hasta is not null)
+  select huella, upper(left(cups, 20)), id_factura, estado, tarifa, fecha_desde, fecha_hasta, fecha_emision,
+         extract(year from fecha_hasta)::int, extract(month from fecha_hasta)::int, (fecha_hasta - coalesce(fecha_desde, fecha_hasta) + 1),
+         kwh_p1, kwh_p2, kwh_p3, kwh_p4, kwh_p5, kwh_p6, imp_energia, imp_potencia,
+         v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15], v[16], v[17], v[18]
+  from f;
+  return (select jsonb_build_object('facturas', count(*), 'cups', count(distinct cups20)) from public.teo_precios_factura);
+end;
+$$;
+
+-- Facturas de un año con su diferencia frente al maestro (energía y potencia).
+-- dif > 0: Endesa factura MÁS que lo negociado; dif < 0: factura menos.
+create or replace view public.teo_control_precios_v with (security_invoker = true) as
+select f.*, c.tarifa tarifa_maestro, (c.cups20 is not null) en_maestro,
+       c.pe_p1 m_pe1, c.pe_p2 m_pe2, c.pe_p3 m_pe3, c.pe_p4 m_pe4, c.pe_p5 m_pe5, c.pe_p6 m_pe6,
+       c.pot_p1 m_kw1, c.pot_p2 m_kw2, c.pot_p3 m_kw3, c.pot_p4 m_kw4, c.pot_p5 m_kw5, c.pot_p6 m_kw6,
+       pj.q1, pj.q2, pj.q3, pj.q4, pj.q5, pj.q6,
+       coalesce(f.kwh_p1, 0) + coalesce(f.kwh_p2, 0) + coalesce(f.kwh_p3, 0) + coalesce(f.kwh_p4, 0) + coalesce(f.kwh_p5, 0) + coalesce(f.kwh_p6, 0) kwh,
+       -- energía: kWh facturados de cada periodo × (precio facturado − precio negociado); solo periodos con los dos precios
+       coalesce(f.kwh_p1 * (f.pe_p1 - nullif(c.pe_p1, 0)), 0) + coalesce(f.kwh_p2 * (f.pe_p2 - nullif(c.pe_p2, 0)), 0)
+     + coalesce(f.kwh_p3 * (f.pe_p3 - nullif(c.pe_p3, 0)), 0) + coalesce(f.kwh_p4 * (f.pe_p4 - nullif(c.pe_p4, 0)), 0)
+     + coalesce(f.kwh_p5 * (f.pe_p5 - nullif(c.pe_p5, 0)), 0) + coalesce(f.kwh_p6 * (f.pe_p6 - nullif(c.pe_p6, 0)), 0) dif_energia,
+       -- potencia: (kW × precio facturados − kW negociados × peaje de su tarifa) × días / 365
+       ((coalesce(f.kw_p1 * f.pp_p1, 0) + coalesce(f.kw_p2 * f.pp_p2, 0) + coalesce(f.kw_p3 * f.pp_p3, 0)
+       + coalesce(f.kw_p4 * f.pp_p4, 0) + coalesce(f.kw_p5 * f.pp_p5, 0) + coalesce(f.kw_p6 * f.pp_p6, 0))
+      - (coalesce(c.pot_p1 * pj.q1, 0) + coalesce(c.pot_p2 * pj.q2, 0) + coalesce(c.pot_p3 * pj.q3, 0)
+       + coalesce(c.pot_p4 * pj.q4, 0) + coalesce(c.pot_p5 * pj.q5, 0) + coalesce(c.pot_p6 * pj.q6, 0))) * f.dias / 365 dif_potencia
+from public.teo_precios_factura f
+left join public.teo_contratos c on c.cups20 = f.cups20
+left join lateral (select max(valor) filter (where periodo = 1) q1, max(valor) filter (where periodo = 2) q2, max(valor) filter (where periodo = 3) q3,
+                          max(valor) filter (where periodo = 4) q4, max(valor) filter (where periodo = 5) q5, max(valor) filter (where periodo = 6) q6
+                   from public.teo_peajes p where p.tarifa = c.tarifa and p.concepto = 'potencia') pj on true;
+grant select on public.teo_control_precios_v to authenticated;
+revoke all on public.teo_control_precios_v from anon;
+
+-- Resumen de un año: por mes y por CUPS
+create or replace function public.teo_control_precios(p_anio int)
+returns jsonb language sql stable security definer set search_path = public as $$
+  with v as (select * from public.teo_control_precios_v where anio = p_anio)
+  select jsonb_build_object(
+    'anio', p_anio,
+    'facturas', (select count(*) from v), 'sin_maestro', (select count(distinct cups20) from v where not en_maestro),
+    'meses', (select coalesce(jsonb_agg(jsonb_build_object('mes', mes, 'kwh', kwh, 'dif_energia', de, 'dif_potencia', dp, 'imp_energia', ie) order by mes), '[]')
+              from (select mes, round(sum(kwh)) kwh, round(sum(dif_energia), 2) de, round(sum(dif_potencia), 2) dp, round(sum(imp_energia), 2) ie
+                    from v where en_maestro group by mes) s),
+    'cups', (select coalesce(jsonb_agg(to_jsonb(s) order by abs(s.dif_total) desc), '[]') from (
+               select cups20, max(tarifa) tarifa, max(tarifa_maestro) tarifa_maestro, count(*) facturas, round(sum(kwh)) kwh,
+                      round(sum(imp_energia), 2) imp_energia,
+                      round(sum(imp_energia) / nullif(sum(kwh), 0), 4) eur_kwh_factura,
+                      round((sum(imp_energia) - sum(dif_energia)) / nullif(sum(kwh), 0), 4) eur_kwh_maestro,
+                      round(sum(dif_energia), 2) dif_energia, round(sum(dif_potencia), 2) dif_potencia,
+                      round(sum(dif_energia) + sum(dif_potencia), 2) dif_total,
+                      bool_or(coalesce(kw_p1, 0) <> coalesce(m_kw1, 0) or coalesce(kw_p6, 0) <> coalesce(m_kw6, 0)) kw_distinta
+               from v where en_maestro group by cups20) s)
+  );
+$$;
+
+-- Detalle de un CUPS en un año: factura a factura y periodo a periodo
+create or replace function public.teo_control_precios_cups(p_anio int, p_cups20 text)
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(to_jsonb(v) - 'huella' order by v.fecha_hasta, v.fecha_emision), '[]')
+  from public.teo_control_precios_v v where v.anio = p_anio and v.cups20 = upper(p_cups20);
+$$;
+
+grant execute on function public.teo_refrescar_precios_factura(), public.teo_control_precios(int), public.teo_control_precios_cups(int, text) to authenticated;
+revoke execute on function public.teo_refrescar_precios_factura(), public.teo_control_precios(int), public.teo_control_precios_cups(int, text) from anon, public;

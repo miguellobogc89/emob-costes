@@ -747,7 +747,7 @@ async function guardarRegla(e) {
   datosCambiados(); await cargarCorrecciones(); toast('Corrección guardada y aplicada');
 }
 /** Tras cambiar datos o correcciones: olvidar cachés y recalcular lo visible */
-function datosCambiados() { TEO = null; PUNTOS.clave = null; DASH = null; COMP_FRESCO = null; EVP = { clave: null, filas: [] }; CRUCE = null; CRUCE_T = null; SINC = { clave: null, filas: [] }; }
+function datosCambiados() { TEO = null; CP = null; PUNTOS.clave = null; DASH = null; COMP_FRESCO = null; EVP = { clave: null, filas: [] }; CRUCE = null; CRUCE_T = null; SINC = { clave: null, filas: [] }; }
 
 // ---------------------------------------------------------------- CARGAR
 const OK = /\.(xlsx|xlsm|xls|csv|zip)$/i;
@@ -872,6 +872,8 @@ async function procesar() {
       progreso(99, 'Revisando refacturaciones y copias…');
       const rs = await SB.rpc('recalcular_sustituidas');
       if (rs?.sustituidas) log(`⇄ ${fN(rs.sustituidas)} filas marcadas como sustituidas (refacturaciones o copias): no se cuentan dos veces`);
+      try { const tp = await SB.rpc('teo_refrescar_precios_factura'); if (tp?.facturas) log(`€ Control de precios actualizado: ${fN(tp.facturas)} facturas de ${fN(tp.cups)} CUPS`); }
+      catch (e) { log(`⚠ No se ha actualizado el control de precios: ${e.message}`); }
       if (tot.guardadas - tot.nuevas) log(`↷ ${fN(tot.guardadas - tot.nuevas)} filas ya estaban guardadas de cargas anteriores, se omiten`);
       log(`＋ ${fN(tot.nuevas)} filas nuevas de facturas guardadas`);
     }
@@ -1576,6 +1578,7 @@ const TABS = {
   sincups: 'Puntos Public Infra del maestro sin CUPS válido',
   cruce: 'Facturado frente a entregado, CUPS a CUPS (según el maestro de puntos de recarga)',
   teorico: 'Coste teórico calculado por la app con las reglas del SUMMARY de Flo',
+  precios: 'Precio facturado por Endesa frente al negociado (maestro de CUPS)',
   analitico: 'Facturas frente al analítico que monta el equipo',
 };
 // enlaces antiguos -> nueva estructura
@@ -1620,6 +1623,7 @@ function refrescar() {
     else if (ST.tab === 'evos') cargarEvAgg();
     else if (ST.tab === 'puntos') cargarPuntosEv();
     else if (ST.tab === 'teorico') cargarTablaTeo();
+    else if (ST.tab === 'precios') cargarControlPrecios();
     else if (ST.tab === 'analitico') cargarComparativa();
     else if (ST.tab === 'cruce') cargarCruceTabla();
     else if (ST.tab === 'sincups') cargarSinCups();
@@ -1882,3 +1886,54 @@ async function cargarTablaTeo() {
     `<tr><td>Real (facturas de Endesa, sin IVA)</td>${ms.map((m) => `<td class="num">${fN(m.real_neto)}</td>`).join('')}<td class="num">${fN(ms.reduce((a, m) => a + (+m.real_neto || 0), 0))}</td></tr>` +
     '</tbody>';
 }
+
+// ---------------------------------------------------------------- control de precios (facturado frente a negociado)
+let CP = null; ST.cpf = '';
+async function cargarControlPrecios() {
+  const anio = ST.anio ?? new Date().getFullYear();
+  if (!CP || CP.anio !== anio) {
+    $('#tbCp').innerHTML = '<tbody><tr><td class="muted">Calculando…</td></tr></tbody>';
+    try { CP = await SB.rpc('teo_control_precios', { p_anio: anio }); }
+    catch (e) { $('#tbCp').innerHTML = `<tbody><tr><td class="muted">No se puede calcular: ${esc(e.message)}</td></tr></tbody>`; return; }
+  }
+  const d = CP, cups = d.cups || [];
+  const S = (k, f = () => true) => cups.filter(f).reduce((a, c) => a + (+c[k] || 0), 0);
+  const mas = cups.filter((c) => +c.dif_total > 0), menos = cups.filter((c) => +c.dif_total < 0);
+  $('#cpKpis').innerHTML =
+    `<div><span class="k">Facturado de más · ${d.anio}</span><span class="v">${fN(S('dif_total', (c) => +c.dif_total > 0))} €</span><span class="s">${fN(mas.length)} CUPS por encima de lo negociado</span></div>` +
+    `<div><span class="k">Facturado de menos</span><span class="v">${fN(-S('dif_total', (c) => +c.dif_total < 0))} €</span><span class="s">${fN(menos.length)} CUPS por debajo · riesgo de refacturación</span></div>` +
+    `<div><span class="k">Energía · potencia</span><span class="v">${fN(S('dif_energia'))} € · ${fN(S('dif_potencia'))} €</span><span class="s">diferencia neta del año</span></div>` +
+    `<div><span class="k">Facturas revisadas</span><span class="v">${fN(d.facturas)}</span><span class="s">${fN(cups.length)} CUPS · ${fN(d.sin_maestro)} sin precio en el maestro</span></div>`;
+  const meses = Array.from({ length: 12 }, (_, i) => { const m = (d.meses || []).find((x) => x.mes === i + 1);
+    return { mes: i + 1, label: MESES[i], value: m ? +m.dif_energia + +m.dif_potencia : null, m }; });
+  columnChart($('#chCp'), meses, { tipFn: (x) => tipRows(`${x.label} ${d.anio}`, x.m ? [['Energía', fN(x.m.dif_energia) + ' €'], ['Potencia', fN(x.m.dif_potencia) + ' €'], ['kWh facturados', fN(x.m.kwh)], ['Importe de energía', fN(x.m.imp_energia) + ' €']] : [['', 'sin facturas']]) });
+  pintarTablaCp();
+}
+function pintarTablaCp() {
+  const f = ST.cpf, filas = (CP?.cups || []).filter((c) => !f || (f === 'mas' ? +c.dif_total > 0 : f === 'menos' ? +c.dif_total < 0 : c.kw_distinta));
+  $$('#cpFiltro button').forEach((b) => b.classList.toggle('on', b.dataset.f === f));
+  const sig = (v) => `<span class="${+v > 0 ? 'neg-txt' : ''}">${+v > 0 ? '+' : ''}${fN(v)}</span>`;
+  $('#tbCp').innerHTML = `<thead><tr><th>CUPS</th><th>Tarifa</th><th class="num">Facturas</th><th class="num">kWh</th><th class="num">€/kWh facturado</th><th class="num">€/kWh negociado</th><th class="num">Dif. energía €</th><th class="num">Dif. potencia €</th><th class="num">Dif. total €</th></tr></thead><tbody>` +
+    (filas.length ? filas.slice(0, 500).map((c) => `<tr data-cups="${esc(c.cups20)}" style="cursor:pointer"><td class="cups">${esc(c.cups20)}</td><td>${esc(c.tarifa || '')}${c.tarifa_maestro && c.tarifa_maestro !== c.tarifa ? ` <span class="tag sust" title="En el maestro: ${esc(c.tarifa_maestro)}">≠ maestro</span>` : ''}${c.kw_distinta ? ' <span class="tag sust" title="La potencia contratada de alguna factura no coincide con la del maestro">kW</span>' : ''}</td>` +
+      `<td class="num">${fN(c.facturas)}</td><td class="num">${fN(c.kwh)}</td><td class="num">${fN(c.eur_kwh_factura, 4)}</td><td class="num">${fN(c.eur_kwh_maestro, 4)}</td>` +
+      `<td class="num">${sig(c.dif_energia)}</td><td class="num">${sig(c.dif_potencia)}</td><td class="num"><b>${sig(c.dif_total)}</b></td></tr>`).join('')
+      : '<tr><td colspan="9" class="muted">Ningún CUPS con este filtro</td></tr>') + '</tbody>';
+  $$('#tbCp [data-cups]').forEach((tr) => tr.onclick = () => abrirControlCups(tr.dataset.cups));
+}
+async function abrirControlCups(cups20) {
+  const anio = CP?.anio ?? ST.anio;
+  const dw = $('#drawer'); dw.classList.remove('hide'); dw.setAttribute('aria-hidden', 'false');
+  $('#dwTitulo').textContent = cups20; $('#dwSub').textContent = `Precio facturado frente a negociado · ${anio}`;
+  $('#dwCuerpo').innerHTML = '<p class="muted">Cargando…</p>';
+  const fs = await seguro(() => SB.rpc('teo_control_precios_cups', { p_anio: anio, p_cups20: cups20 }));
+  if (!fs) return;
+  const p6 = [1, 2, 3, 4, 5, 6];
+  const celda = (fact, neg, dec) => { const dist = fact != null && neg != null && Math.abs(+fact - +neg) > 1e-6;
+    return `<td class="num">${fN(fact, dec)}${dist ? `<br><span class="muted sm">neg. ${fN(neg, dec)}</span>` : ''}</td>`; };
+  $('#dwCuerpo').innerHTML = `<p class="muted sm">Cada factura: precio de energía facturado por periodo (debajo, el negociado si no coincide), potencia contratada y diferencia en €. Positivo: se ha facturado de más.</p>` +
+    `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Factura</th><th>Periodo</th>${p6.map((i) => `<th class="num">P${i} €/kWh</th>`).join('')}<th class="num">kW P1</th><th class="num">Dif. energía €</th><th class="num">Dif. potencia €</th></tr></thead><tbody>` +
+    fs.map((f) => `<tr><td>${esc(f.id_factura || '')} <span class="tag ${esc(f.estado)}">${esc(f.estado)}</span><br><span class="muted sm">emitida ${fFecha(f.fecha_emision)}</span></td><td>${fFecha(f.fecha_desde)} – ${fFecha(f.fecha_hasta)}</td>` +
+      p6.map((i) => celda(f['pe_p' + i], f['m_pe' + i], 4)).join('') + celda(f.kw_p1, f.m_kw1, 0) +
+      `<td class="num">${fN(f.dif_energia, 2)}</td><td class="num">${fN(f.dif_potencia, 2)}</td></tr>`).join('') + '</tbody></table></div>';
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('#cpFiltro button'); if (b) { ST.cpf = b.dataset.f; pintarTablaCp(); } });

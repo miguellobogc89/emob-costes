@@ -348,3 +348,4 @@ pre { background: #0f1720; color: #d6e2ef; border-radius: 8px; padding: 12px; fo
 
 .leyenda [data-info] { cursor: help; }
 .leyenda [data-info]:hover { color: var(--ink); text-decoration: underline dotted; text-underline-offset: 3px; }
+.neg-txt { color: #a32525; font-weight: 600; }

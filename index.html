@@ -271,7 +271,7 @@
     <!-- ---------- TABLAS ---------- -->
     <section class="vista hide" id="v-tablas">
       <div class="tabs" id="tabs" role="tablist">
-        <button data-t="bt">Facturas BT</button><button data-t="mt">Facturas MT</button><button data-t="cups">CUPS</button><button data-t="evos">evOS</button><button data-t="puntos">Puntos de recarga</button><button data-t="sincups">Puntos sin CUPS</button><button data-t="teorico">Coste teórico</button><button data-t="analitico">Analítico</button>
+        <button data-t="bt">Facturas BT</button><button data-t="mt">Facturas MT</button><button data-t="cups">CUPS</button><button data-t="evos">evOS</button><button data-t="puntos">Puntos de recarga</button><button data-t="sincups">Puntos sin CUPS</button><button data-t="teorico">Coste teórico</button><button data-t="precios">Control de precios</button><button data-t="analitico">Analítico</button>
       </div>
       <div class="pane" data-p="bt mt">
 
@@ -359,6 +359,18 @@
       <div class="card">
         <div class="card-h"><h3>Costes teóricos por mes<button class="info" type="button" aria-label="Qué significa" data-info="Las líneas de coste del SUMMARY de Flo, calculadas por la app con los ficheros de evOS y los contratos de cada CUPS, con sus mismas reglas. Solo salen los meses cuyo evOS se subió después de crear el módulo; si un mes sale incompleto, vuelve a subir sus ficheros de evOS.">i</button></h3><span class="muted sm" id="teoTabSub"></span></div>
         <div class="tbl-wrap"><table class="tbl" id="tbTeo"></table></div>
+      </div>
+      </div>
+      <div class="pane" data-p="precios">
+      <div class="card"><div class="comp-stats" id="cpKpis"></div></div>
+      <div class="card">
+        <div class="card-h"><h3>Diferencia por mes<button class="info" type="button" aria-label="Qué significa" data-info="Para cada factura de baja tensión: kWh de cada periodo × (precio facturado − precio negociado del maestro), más la potencia (kW × precio facturados − kW negociados × peaje de su tarifa) por los días de la factura. Barra hacia arriba: Endesa factura más de lo negociado (a reclamar). Hacia abajo: factura menos (riesgo de que refacture al alza). Mes de la fecha fin de cada factura. Las facturas de media tensión en PDF no traen precios.">i</button></h3><span class="muted sm">€ · energía + potencia</span></div>
+        <div class="chart" id="chCp"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Por CUPS<button class="info" type="button" aria-label="Qué significa" data-info="CUPS ordenados por la diferencia total en el año. Pincha uno para ver factura a factura y periodo a periodo qué precio se ha facturado y cuál es el negociado.">i</button></h3>
+          <div class="seg" id="cpFiltro" role="group"><button data-f="" class="on">Todos</button><button data-f="mas">Factura de más</button><button data-f="menos">Factura de menos</button><button data-f="kw">Potencia distinta</button></div></div>
+        <div class="tbl-wrap big"><table class="tbl" id="tbCp"></table></div>
       </div>
       </div>
       <div class="pane" data-p="analitico">
