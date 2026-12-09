@@ -145,19 +145,14 @@
           <div class="card tile"><span class="lbl">Exceso de potencia<button class="info" type="button" aria-label="Qué significa" data-info="Penalización por superar la potencia contratada (por ejemplo, varios coches cargando a la vez). Es dinero evitable ajustando la potencia de esos CUPS o limitando la carga simultánea.">i</button></span><b id="kExceso">—</b><span class="muted sm" id="kExcesoSub"></span></div>
         </div>
 
-        <div class="card hide" id="cardTeo">
-          <div class="card-h"><h3>Coste real frente a teórico<button class="info" type="button" aria-label="Qué significa" data-info="Real: importe sin IVA de las facturas de Endesa, repartido por días en su mes de consumo (BT + MT, con las correcciones). Teórico: lo que calcula la app con evOS y los contratos, con las mismas reglas que el SUMMARY de Flo (energía, bono social, alquiler de equipos, autoconsumo y potencia; sin revenue share, que no lo factura Endesa). Ojo: el teórico, como el Excel, valora todos los puntos de evOS (también los que no son NNSS) y no incluye el impuesto eléctrico. Solo hay teórico en los meses con evOS subido después de crear el módulo.">i</button></h3><a href="#tablas/teorico" class="link sm">Ver tabla de costes teóricos →</a></div>
-          <div class="leyenda gen"><span><i class="sw1"></i>Real (facturas)</span><span><i class="sw2"></i>Teórico (app)</span></div>
+
+        <div class="grid g2-1">
+          <div class="card" id="cardTeo">
+          <div class="card-h"><h3>Coste real frente a teórico<button class="info" type="button" aria-label="Qué significa" data-info="Real: importe sin IVA de las facturas de Endesa, repartido por días en su mes de consumo (BT + MT, con las correcciones). Teórico: lo que calcula la app con evOS y los contratos, con las mismas reglas que el SUMMARY de Flo (energía, bono social, alquiler de equipos, autoconsumo y potencia; sin revenue share, que no lo factura Endesa). Ojo: el teórico, como el Excel, valora todos los puntos de evOS (también los que no son NNSS) y no incluye el impuesto eléctrico. Solo hay teórico en los meses con evOS subido después de crear el módulo.">i</button></h3><span class="muted sm">€ sin IVA · BT + MT · mes de consumo · <a href="#tablas/teorico" class="link">ver tabla</a></span></div>
+          <div class="leyenda"><span><i class="sw1"></i>Real (facturas)</span><span><i class="sw2"></i>Teórico (app)</span></div>
           <div class="chart" id="chTeo"></div>
           <p class="muted sm" id="teoStats"></p>
         </div>
-
-        <div class="grid g2-1">
-          <div class="card">
-            <div class="card-h"><h3>Consumo mensual<button class="info" type="button" aria-label="Qué significa" data-info="Cada barra azul es un mes y su altura son los kWh facturados. La barra clara de detrás es el mismo mes del año anterior. Si hay analítico del equipo para ese año, la barra naranja es su consumo BT (solo con «Mes de consumo»). Pasa el ratón por encima para ver el detalle. Un mes sin barra azul suele ser un mes aún no facturado.">i</button></h3><span class="muted sm" id="hMens">kWh</span></div>
-            <div class="leyenda hide" id="legMens"></div>
-            <div class="chart" id="chMensual"></div>
-          </div>
           <div class="card">
             <div class="card-h"><h3>Coste medio por mes<button class="info" type="button" aria-label="Qué significa" data-info="El coste medio (€/kWh sin IVA) mes a mes. Las barras dicen cuánto se consume; esta línea, a qué precio.">i</button></h3><span class="muted sm">€/kWh sin IVA</span></div>
             <div class="leyenda hide" id="legEur"></div>

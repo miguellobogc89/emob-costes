@@ -31,7 +31,7 @@ function skDashboard() {
   $('#kKwh').innerHTML = sk('150px', '44px'); $('#kDelta').innerHTML = ''; $('#kNetoDelta').innerHTML = ''; $('#kEurDelta').innerHTML = ''; $('#kHeroSub').innerHTML = sk('75%');
   for (const id of ['#kNeto', '#kEurKwh', '#kPuntos', '#kExceso']) $(id).innerHTML = sk('110px', '26px');
   for (const id of ['#kTotal', '#kFacturas', '#kExcesoSub']) $(id).innerHTML = sk('80%');
-  $('#chMensual').innerHTML = `<div class="sk-cols">${ALTOS.map((h) => `<span class="sk" style="height:${h}%"></span>`).join('')}</div>`;
+  if ($('#chMensual')) $('#chMensual').innerHTML = `<div class="sk-cols">${ALTOS.map((h) => `<span class="sk" style="height:${h}%"></span>`).join('')}</div>`;
   $('#chEurKwh').innerHTML = `<div class="sk-line"><span class="sk"></span><span class="sk onda"></span><span class="sk"></span><span class="sk"></span></div>`;
   const filas = (n, anchos) => Array.from({ length: n }, (_, i) => `<div class="hb"><span class="n">${sk('70%')}</span><span class="t">${sk(anchos[i % anchos.length] + '%', '14px')}</span><span class="v">${sk('90px')}</span></div>`).join('');
   $('#lsCostes').innerHTML = filas(8, [95, 18, 5, 8, 6, 3, 2, 30]);
@@ -270,15 +270,16 @@ function pintarDashboard() {
   $('#kExcesoSub').textContent = `${fN(k.puntos_exceso)} CUPS con penalización`;
 
   const baseTxt = d.base === 'consumo' ? 'por fecha fin del periodo facturado' : 'por fecha de emisión';
-  $('#hMens').textContent = `kWh · ${baseTxt}`;
   const prev = d.mensual_prev || null;
   const mens = d.mensual.map((m, i) => ({ ...m, label: MESES[m.mes - 1], value: m.kwh, g: prev?.[i]?.kwh ?? null, p: prev?.[i] || null }));
+  const hayPrev = !!prev && prev.some((m) => m.kwh);
+  if ($('#chMensual')) {   // «Consumo mensual» se ha sustituido por «Coste real frente a teórico»
+  $('#hMens').textContent = `kWh · ${baseTxt}`;
   // consumo BT del analítico del equipo (solo por mes de consumo y si hay analítico de ese año)
   const eqBT = {};
   if (d.base === 'consumo' && d.tension === 'BT' && d.anio && COMP?.anio === d.anio && COMP.carga)
     for (const v of COMP.equipo) if (v.seg === 'BT' && v.concepto === 'consumo') eqBT[v.mes] = +v.valor;
   const conEquipo = Object.keys(eqBT).length > 0;
-  const hayPrev = !!prev && prev.some((m) => m.kwh);
   $('#legMens').classList.toggle('hide', !conEquipo && !hayPrev);
   $('#legMens').innerHTML = `<span><i class="sw1"></i>Facturas ${d.anio ?? ''}</span>` + (hayPrev ? `<span><i class="swg"></i>${ant}</span>` : '') + (conEquipo ? `<span><i class="sw2"></i>Analítico del equipo (BT)</span>` : '');
   const tipMes = (m) => tipRows(`${MESES[m.mes - 1]} ${d.anio ?? ''}`, (m.kwh == null ? [['Facturas', 'sin facturas']] :
@@ -287,6 +288,7 @@ function pintarDashboard() {
     .concat(conEquipo ? [['Equipo (BT)', eqBT[m.mes] == null ? '—' : fN(Math.round(eqBT[m.mes])) + ' kWh'], ['vs. equipo', fPct(pct(m.kwh, eqBT[m.mes]))]] : []));
   if (conEquipo) groupedChart($('#chMensual'), mens.map((m) => ({ ...m, a: m.kwh, b: eqBT[m.mes] ?? null })), { tipFn: tipMes });
   else columnChart($('#chMensual'), mens, { tipFn: tipMes });
+  }
   // €/kWh del año anterior; se ignoran meses con valores imposibles (pocos kWh o abonos)
   const prevEur = hayPrev ? prev.map((m) => (m.eur_kwh != null && m.eur_kwh > 0 && m.eur_kwh < 2 ? m.eur_kwh : null)) : null;
   $('#legEur').classList.toggle('hide', !hayPrev);
