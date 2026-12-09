@@ -309,8 +309,30 @@ const CCAA_CP = (() => {
 })();
 const cpEvos = (v) => { const t = String(v ?? '').trim(); return /^\d{4}$/.test(t) ? '0' + t : t; };
 
-/** Lee un fichero de evOS y devuelve sus agregados (por mes y punto, y por día) sin datos personales. */
-async function leerEvos(nombre, datos, log) {
+// ---- coste teórico: energía por hora y tipo de día (L laborable · F sábado, domingo o festivo)
+const _minutos = (ts) => { const m = ts.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 60000 : null; };
+const _tipoDia = (min, festivos) => { const d = new Date(min * 60000); const dia = d.toISOString().slice(0, 10); return d.getUTCDay() === 0 || d.getUTCDay() === 6 || festivos.has(dia) ? 'F' : 'L'; };
+/** Suma la sesión en `horas` (clave → {L|F: {ini[24], rep[24]}}): toda en la hora de inicio, y repartida a partes iguales entre inicio y fin de carga. */
+function sumarHoras(acc, kwh, tsIni, tsFin, festivos) {
+  const ini = _minutos(tsIni); if (ini == null) return false;
+  const hIni = new Date(ini * 60000).getUTCHours();
+  const tipo0 = _tipoDia(ini, festivos);
+  acc[tipo0].ini[hIni] += kwh;
+  let fin = tsFin ? _minutos(tsFin) : null;
+  if (fin == null || fin <= ini) { acc[tipo0].rep[hIni] += kwh; return false; }
+  fin = Math.min(fin, ini + 72 * 60);                       // tope de 72 h por si el fin viene mal
+  const total = fin - ini;
+  for (let t = ini; t < fin;) {
+    const sig = Math.min(fin, (Math.floor(t / 60) + 1) * 60);
+    acc[_tipoDia(t, festivos)].rep[new Date(t * 60000).getUTCHours()] += kwh * (sig - t) / total;
+    t = sig;
+  }
+  return true;
+}
+
+/** Lee un fichero de evOS y devuelve sus agregados (por mes y punto, y por día) sin datos personales.
+ *  Con `festivos` (Set de 'AAAA-MM-DD') también devuelve la energía por hora para el coste teórico. */
+async function leerEvos(nombre, datos, log, festivos = null) {
   const filas = await filasEvos(nombre, datos);
   if (filas.length < 2) throw new Error(`está vacío`);
   const H = filas[0].map(norm);
@@ -320,7 +342,9 @@ async function leerEvos(nombre, datos, log) {
     serial: col('Serial number'), acdc: col('Type of recharge(AC/DC)', 'Type of recharge'), cpo: col('CPO'), emp: col('Company code'),
     reg: col('Region'), prov: col('Province'), ciu: col('City'), cp: col('Postal Code'), dir: col('Address'),
     tipo: col('Type'), pot: col('Nominal Power', 'Max station power'), imp: col('Total Amount CPO'), dur: col('Session duration'), st: col('Status'),
+    finCarga: col('Charging end', 'Charging End Time', 'End of charge', 'Charge end'), finSes: col('Session end', 'Session End Time'),
   };
+  const horas = festivos ? new Map() : null; let conFin = 0;
   if (c.id < 0 || c.ini < 0 || c.kwh < 0) throw new Error(`no parece un fichero de evOS (faltan «Session ID», «Session start» o «Energy consumption»)`);
   const vistos = new Set(); const agg = new Map(); const dias = new Map(); let n = 0, dup = 0, malas = 0, kwhT = 0, impT = 0;
   const t = (r, i) => (i >= 0 ? String(r[i] ?? '').trim() : '');
@@ -345,11 +369,24 @@ async function leerEvos(nombre, datos, log) {
     const cd = [f.dia, acdc, region].join('\u001f');
     let d = dias.get(cd); if (!d) dias.set(cd, d = { dia: f.dia, ac_dc: acdc, region, sesiones: 0, kwh: 0, importe: 0 });
     d.sesiones++; d.kwh += kwh; d.importe += imp;
+    if (horas) {
+      const ch = [anio, mes, punto].join('\u001f');
+      let h = horas.get(ch);
+      if (!h) horas.set(ch, h = { anio, mes, punto, serial, cp, L: { ini: Array(24).fill(0), rep: Array(24).fill(0) }, F: { ini: Array(24).fill(0), rep: Array(24).fill(0) } });
+      // fin de la carga; si no viene, fin de sesión; si tampoco, inicio + duración
+      let fin = fechaEvos(r[c.finCarga])?.ts || fechaEvos(r[c.finSes])?.ts || null;
+      if (!fin && seg > 0) { const m0 = _minutos(f.ts); if (m0 != null) fin = new Date((m0 + seg / 60) * 60000).toISOString().replace('T', ' ').slice(0, 19); }
+      if (sumarHoras(h, kwh, f.ts, fin, festivos)) conFin++;
+    }
     n++; kwhT += kwh; impT += imp;
   }
   const redondea = (o) => { for (const k of ['kwh', 'importe']) o[k] = Math.round(o[k] * 10000) / 10000; return o; };
   const listaDias = [...new Set([...dias.values()].map((d) => d.dia))].sort();
   log(`✔ ${nombre}: ${fN(n)} sesiones · ${fN(kwhT)} kWh · del ${fFecha(listaDias[0])} al ${fFecha(listaDias.at(-1))}` +
       (dup ? ` · ${dup} sesiones repetidas omitidas` : '') + (malas ? ` · ${malas} filas sin fecha o energía` : ''));
-  return { nombre, sesiones: n, kwh: kwhT, importe: impT, dias: listaDias, agg: [...agg.values()].map(redondea), porDia: [...dias.values()].map(redondea) };
+  const r4 = (v) => Math.round(v * 10000) / 10000;
+  const porHora = horas ? [...horas.values()].flatMap((h) => ['L', 'F'].filter((t) => h[t].ini.some((v) => v) || h[t].rep.some((v) => v))
+    .map((t) => ({ anio: h.anio, mes: h.mes, punto: h.punto, serial: h.serial, cp: h.cp, dia_tipo: t, kwh_ini: h[t].ini.map(r4), kwh_rep: h[t].rep.map(r4) }))) : null;
+  if (horas && n && conFin < n) log(`  · ${nombre}: ${fN(n - conFin)} sesiones sin hora de fin; su energía cuenta entera en la hora de inicio`);
+  return { nombre, sesiones: n, kwh: kwhT, importe: impT, dias: listaDias, agg: [...agg.values()].map(redondea), porDia: [...dias.values()].map(redondea), porHora };
 }

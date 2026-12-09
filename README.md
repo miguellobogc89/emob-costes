@@ -19,6 +19,16 @@ queda publicado en un par de minutos, sin descargar nada.
 Si un cambio toca la base de datos, hay que volver a ejecutar `supabase/esquema.sql`
 en el SQL Editor (se puede repetir sin perder datos).
 
+## Coste teórico (módulo aparte, en construcción)
+Reproduce el Excel del equipo «SUMMARY MONTHLY ENERGY COST»: coste estimado con la energía de evOS
+y los contratos de cada CUPS, sin facturas. Sus tablas empiezan por `teo_` y no tocan las de facturas.
+- `supabase/coste_teorico.sql`: tablas, reglas de acceso y funciones del módulo. Ejecutar después de `esquema.sql`.
+- `supabase/coste_teorico_datos_2026-11.sql`: datos base sacados del Excel `2026-11.xlsm`
+  (contratos de MASTER CUPS, peajes de potencia, calendario de periodos de la península, revenue share).
+- Al subir evOS se guarda además la energía por hora (toda en la hora de inicio, como el Excel, y repartida
+  entre inicio y fin de carga). Los ficheros subidos antes del módulo hay que volver a subirlos.
+- *Cargar datos → Coste teórico · datos base* enseña qué hay cargado y la energía de cada mes por periodo.
+
 ## Correcciones
 Sección *Correcciones*: reglas que cambian cómo cuentan algunas filas, sin tocar el dato original.
 - **Poner en negativo**: consumo e importes en negativo (p. ej. estado `A`, facturas anuladoras).

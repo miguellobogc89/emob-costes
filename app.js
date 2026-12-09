@@ -896,7 +896,11 @@ async function procesar() {
 // ---------------------------------------------------------------- evOS
 /** Guarda un fichero de evOS: agregados por mes y punto, y por día. Sustituye los días ya cargados. */
 async function guardarEvos(fich, log, prog) {
-  const r = await leerEvos(fich.nombre.split('/').pop(), fich.datos, log);
+  // festivos del coste teórico; si el módulo aún no está instalado, se sigue sin energía por hora
+  let festivos = null;
+  try { festivos = new Set(((await SB.select('teo_festivos', { select: 'fecha', limit: 1000 })) || []).map((x) => x.fecha)); }
+  catch { festivos = null; }
+  const r = await leerEvos(fich.nombre.split('/').pop(), fich.datos, log, festivos);
   if (!r.sesiones) throw new Error('sin sesiones válidas');
   const prep = await SB.rpc('evos_preparar', { p_dias: r.dias });
   if (!prep.ok) {
@@ -916,6 +920,17 @@ async function guardarEvos(fich, log, prog) {
       }
     }
   } catch (e) { await SB.rest('DELETE', 'evos_lotes', { query: { id: 'eq.' + lote.id } }).catch(() => {}); throw e; }
+  // coste teórico: energía por hora. Un fallo aquí no anula la carga de evOS: se avisa y se puede resubir el fichero.
+  if (r.porHora?.length) {
+    try {
+      for (let i = 0; i < r.porHora.length; i += 500) {
+        await SB.insert('teo_evos_horas', r.porHora.slice(i, i + 500).map((f) => ({ ...f, lote_id: lote.id })), { prefer: 'return=minimal' });
+        prog?.(1, `guardando energía por hora ${fN(Math.min(i + 500, r.porHora.length))} / ${fN(r.porHora.length)}`);
+      }
+    } catch (e) {
+      log(`⚠ ${r.nombre}: no se ha guardado la energía por hora del coste teórico (${e.message}). Vuelve a subir el fichero más tarde.`);
+    }
+  }
 }
 
 // --- Inicio: visión general (facturado frente a evOS) y pestaña evOS
@@ -1469,7 +1484,7 @@ async function exportarPuntosEv() {
 
 // --- pantalla de carga: lo guardado de cada tipo
 function cargarDatosCargar() {
-  cargarCargas(); cargarLotesEvos(); cargarHistorialAna(); cargarEstadoCruce();
+  cargarCargas(); cargarLotesEvos(); cargarHistorialAna(); cargarEstadoCruce(); cargarEstadoTeo();
   seguro(datosComp).then((d) => d && pintarAnaEstado(d));
 }
 async function cargarEstadoCruce() {
@@ -1483,6 +1498,38 @@ async function cargarEstadoCruce() {
   const n = (m) => (e || []).filter((x) => x.metodo === m).length;
   $('#cruceEstado').innerHTML = `<b>${fN(t.total)}</b> puntos (${fN(c?.total)} con CUPS)` +
     `<br>Puntos de evOS con CUPS: <b>${fN(n('exacto') + n('recuperado'))}</b> (${fN(n('recuperado'))} recuperados)`;
+}
+// --- coste teórico (fase 1): qué datos base hay y control de la energía por periodo
+const MESES_TXT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+async function cargarEstadoTeo() {
+  let d;
+  try { d = await SB.rpc('teo_estado'); }
+  catch { $('#teoEstado').innerHTML = 'El módulo aún no está instalado: ejecuta <b>supabase/coste_teorico.sql</b> y el SQL de datos base en Supabase.'; $('#tbTeoMeses').innerHTML = ''; return; }
+  const pc = (a, b) => (b ? ` (${fN(Math.round(a / b * 100))} %)` : '');
+  $('#teoEstado').innerHTML =
+    `Contratos por CUPS: <b>${fN(d.contratos)}</b> · peajes: <b>${fN(d.peajes)}</b> · festivos: <b>${fN(d.festivos)}</b> · revenue share: <b>${fN(d.rs)}</b> nº de serie` +
+    ` · calendario: <b>${(d.calendario || []).join(', ') || 'ninguno'}</b>` +
+    `<br>CUPS NNSS del maestro: <b>${fN(d.nnss_cups)}</b> → con contrato <b>${fN(d.nnss_con_contrato)}</b>${pc(d.nnss_con_contrato, d.nnss_cups)}` +
+    ` · sin contrato pero con facturas <b>${fN(d.nnss_sin_contrato_con_factura)}</b> · sin ninguno de los dos <b>${fN(d.nnss_sin_nada)}</b>` +
+    `<br>Contratos cuya tarifa no coincide con la de sus facturas: <b>${fN(d.tarifa_distinta)}</b>`;
+  const meses = d.meses || [];
+  $('#tbTeoMeses').innerHTML = `<thead><tr><th>Mes</th><th class="num">kWh evOS</th><th class="num">kWh por hora</th><th></th></tr></thead><tbody>` +
+    (meses.length ? meses.map((m) => { const ok = Math.abs((+m.kwh_horas) - (+m.kwh_evos)) <= Math.max(1, +m.kwh_evos * 0.001);
+      return `<tr><td>${MESES_TXT[m.mes - 1]} ${m.anio}</td><td class="num">${fN(m.kwh_evos)}</td><td class="num">${fN(m.kwh_horas)}</td>` +
+        `<td>${ok ? '<span class="tag">completo</span>' : +m.kwh_horas ? '<span class="tag sust">parcial</span>' : '<span class="muted sm">resubir evOS</span>'}` +
+        ` <button class="btn mini" data-teo="${m.anio}-${m.mes}">Ver</button></td></tr>`; }).join('')
+      : `<tr><td colspan="4" class="muted">Sin evOS cargado</td></tr>`) + '</tbody>';
+  $$('#tbTeoMeses [data-teo]').forEach((bt) => bt.onclick = () => verControlTeo(...bt.dataset.teo.split('-').map(Number)));
+}
+async function verControlTeo(anio, mes) {
+  $('#teoControl').textContent = 'Calculando…';
+  const c = await seguro(() => SB.rpc('teo_control_mes', { p_anio: anio, p_mes: mes }));
+  if (!c) { $('#teoControl').textContent = ''; return; }
+  const per = (c.periodos || []).map((p) => `<tr><td>${p.periodo ? 'P' + p.periodo : 'sin calendario'}</td><td class="num">${fN(p.kwh_inicio)}</td><td class="num">${fN(p.kwh_repartido)}</td></tr>`).join('');
+  const zonas = (c.zonas || []).map((z) => `${esc(z.zona)} ${fN(z.kwh)} kWh${z.con_calendario ? '' : ' (sin calendario)'}`).join(' · ');
+  $('#teoControl').innerHTML = `<b>${MESES_TXT[mes - 1]} ${anio}</b> · evOS ${fN(c.kwh_evos)} kWh · por hora ${fN(c.kwh_horas)} kWh` +
+    `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Periodo</th><th class="num">kWh · hora de inicio (Excel)</th><th class="num">kWh · repartido</th></tr></thead><tbody>${per}</tbody></table></div>` +
+    `Zonas: ${zonas || '—'}<br>NNSS: <b>${fN(c.nnss_kwh)}</b> kWh, con contrato ${fN(c.nnss_kwh_con_contrato)} · sin CUPS ${fN(c.nnss_kwh_sin_cups)} · no NNSS: ${fN(c.no_nnss_kwh)} kWh`;
 }
 async function cargarLotesEvos() {
   const l = await seguro(() => SB.select('evos_lotes', { select: 'id,archivo,desde,hasta,sesiones,kwh,fecha,usuario_email', order: 'desde.desc', limit: 1000 }));
