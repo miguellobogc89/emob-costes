@@ -1836,8 +1836,13 @@ const teoCompleto = (t) => t && Math.abs((+t.kwh_calculados || 0) - (+t.energia_
 async function cargarTeoReal() {
   const card = $('#cardTeo');
   let d;
-  try { d = await datosTeo(); } catch { card.classList.add('hide'); return; }   // módulo sin instalar
   card.classList.remove('hide');
+  try { d = await datosTeo(); }
+  catch (e) {   // sin la función en la base de datos o con error: se dice, no se esconde
+    $('#chTeo').innerHTML = ''; TEO = null;
+    $('#teoStats').innerHTML = `No se puede calcular el coste teórico: <b>${esc(e.message)}</b>. Si dice que no encuentra «teo_real_anio», ejecuta <b>supabase/coste_teorico.sql</b> en Supabase.`;
+    return;
+  }
   const meses = d.meses.map((m) => {
     const R = m.real_neto == null ? null : +m.real_neto, T = teoSuministro(m.teorico);
     return { ...m, label: MESES[m.mes - 1], a: R, b: T, R, T, completo: teoCompleto(m.teorico) };
