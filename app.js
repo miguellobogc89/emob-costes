@@ -29,10 +29,9 @@ const ALTOS = [52, 48, 60, 57, 34, 28, 36, 30, 80, 44, 38, 50];
 function skDashboard() {
   $('#vacio').classList.add('hide'); $('#dash').classList.remove('hide');
   $('#kKwh').innerHTML = sk('150px', '44px'); $('#kDelta').innerHTML = ''; $('#kNetoDelta').innerHTML = ''; $('#kEurDelta').innerHTML = ''; $('#kHeroSub').innerHTML = sk('75%');
-  for (const id of ['#kNeto', '#kEurKwh', '#kPuntos', '#kExceso']) $(id).innerHTML = sk('110px', '26px');
-  for (const id of ['#kTotal', '#kFacturas', '#kExcesoSub']) $(id).innerHTML = sk('80%');
+  for (const id of ['#kNeto', '#kEurKwh', '#kProv', '#kExceso']) $(id).innerHTML = sk('110px', '26px');
+  for (const id of ['#kTotal', '#kProvSub', '#kExcesoSub']) $(id).innerHTML = sk('80%');
   if ($('#chMensual')) $('#chMensual').innerHTML = `<div class="sk-cols">${ALTOS.map((h) => `<span class="sk" style="height:${h}%"></span>`).join('')}</div>`;
-  $('#chEurKwh').innerHTML = `<div class="sk-line"><span class="sk"></span><span class="sk onda"></span><span class="sk"></span><span class="sk"></span></div>`;
   const filas = (n, anchos) => Array.from({ length: n }, (_, i) => `<div class="hb"><span class="n">${sk('70%')}</span><span class="t">${sk(anchos[i % anchos.length] + '%', '14px')}</span><span class="v">${sk('90px')}</span></div>`).join('');
   $('#lsCostes').innerHTML = filas(8, [95, 18, 5, 8, 6, 3, 2, 30]);
   $('#lsPeriodos').innerHTML = filas(6, [35, 33, 42, 38, 12, 95]);
@@ -238,7 +237,7 @@ let COMP_CAMBIO = false;
 function mostrarDash(d) {
   DASH = d;
   if (ST.vista !== 'inicio' || ST.itab !== 'facturas') return;   // se ha cambiado de pantalla mientras cargaba
-  if (!d.vacio) cargarTeoReal(); else $('#cardTeo').classList.add('hide');
+  if (!d.vacio) cargarProvision();
   $('#vacio').classList.toggle('hide', !d.vacio);
   $('#dash').classList.toggle('hide', !!d.vacio);
   if (!d.vacio) pintarDashboard();
@@ -264,8 +263,6 @@ function pintarDashboard() {
   $('#kTotal').textContent = `${fEur(k.total)} con IVA`;
   $('#kEurKwh').textContent = k.eur_kwh == null ? '—' : fN(k.eur_kwh, 3) + ' €';
   $('#kEurDelta').innerHTML = pv && k.eur_kwh != null ? deltaHtml(k.eur_kwh, pv.neto / pv.kwh, `vs. ${ant} (${fN(pv.neto / pv.kwh, 3)})`, false) : '';
-  $('#kPuntos').textContent = fN(k.puntos);
-  $('#kFacturas').textContent = `con consumo · ${fN(k.puntos_total)} en total`;
   $('#kExceso').textContent = fEur(k.exceso_eur);
   $('#kExcesoSub').textContent = `${fN(k.puntos_exceso)} CUPS con penalización`;
 
@@ -289,15 +286,6 @@ function pintarDashboard() {
   if (conEquipo) groupedChart($('#chMensual'), mens.map((m) => ({ ...m, a: m.kwh, b: eqBT[m.mes] ?? null })), { tipFn: tipMes });
   else columnChart($('#chMensual'), mens, { tipFn: tipMes });
   }
-  // €/kWh del año anterior; se ignoran meses con valores imposibles (pocos kWh o abonos)
-  const prevEur = hayPrev ? prev.map((m) => (m.eur_kwh != null && m.eur_kwh > 0 && m.eur_kwh < 2 ? m.eur_kwh : null)) : null;
-  $('#legEur').classList.toggle('hide', !hayPrev);
-  $('#legEur').innerHTML = `<span><i class="swl"></i>${d.anio ?? ''}</span><span><i class="swl g"></i>${ant}</span>`;
-  lineChart($('#chEurKwh'), mens.map((m) => ({ ...m, value: m.eur_kwh })), {
-    fmtAxis: (v) => nf(2).format(v), fmtEnd: (v) => fN(v, 3), prev: prevEur,
-    tipFn: (m) => tipRows(`${MESES[m.mes - 1]} ${d.anio ?? ''}`, [['Coste medio', m.eur_kwh == null ? '—' : fN(m.eur_kwh, 3) + ' €/kWh'], ['Importe sin IVA', fEur(m.neto)]]
-      .concat(hayPrev ? [[`Coste medio ${ant}`, m.p?.eur_kwh == null ? '—' : fN(m.p.eur_kwh, 3) + ' €/kWh']] : [])),
-  });
 
   const tot = d.costes.reduce((a, c) => a + c.eur, 0);
   const cPrev = Object.fromEntries((d.costes_prev || []).map((c) => [c.concepto, c.eur]));
@@ -747,7 +735,7 @@ async function guardarRegla(e) {
   datosCambiados(); await cargarCorrecciones(); toast('Corrección guardada y aplicada');
 }
 /** Tras cambiar datos o correcciones: olvidar cachés y recalcular lo visible */
-function datosCambiados() { TEO = null; CP = null; PUNTOS.clave = null; DASH = null; COMP_FRESCO = null; EVP = { clave: null, filas: [] }; CRUCE = null; CRUCE_T = null; SINC = { clave: null, filas: [] }; }
+function datosCambiados() { TEO = null; CP = null; for (const k in CPA) delete CPA[k]; PUNTOS.clave = null; DASH = null; COMP_FRESCO = null; EVP = { clave: null, filas: [] }; CRUCE = null; CRUCE_T = null; SINC = { clave: null, filas: [] }; }
 
 // ---------------------------------------------------------------- CARGAR
 const OK = /\.(xlsx|xlsm|xls|csv|zip)$/i;
@@ -1568,7 +1556,7 @@ const TITULOS = {
   cargar: ['Cargar datos', 'Facturas de Endesa, ficheros de evOS y analítico del equipo, en un solo sitio'],
   correcciones: ['Correcciones', 'Reglas para corregir cómo cuentan algunas facturas'],
 };
-const ITABS = { general: 'Facturado frente a lo entregado según evOS', facturas: 'Resumen de consumo y coste de las facturas de Endesa', evos: 'Sesiones de carga registradas en evOS', puntos: 'Estado del maestro de puntos de recarga (Public Infra)' };
+const ITABS = { general: 'Facturado frente a lo entregado según evOS', facturas: 'Lo que cobra Endesa, lo que debería cobrar al precio negociado y la diferencia a provisionar o reclamar', evos: 'Sesiones de carga registradas en evOS', puntos: 'Estado del maestro de puntos de recarga (Public Infra)' };
 ST.itab = 'general';
 const TABS = {
   bt: 'Líneas de factura de baja tensión (tarifas 2.0TD / 3.0TD), sin duplicados',
@@ -1840,35 +1828,6 @@ async function datosTeo() {
 const teoSuministro = (t) => (t ? (+t.total_coste || 0) - (+t.revenue_share || 0) : null);
 const teoCompleto = (t) => t && Math.abs((+t.kwh_calculados || 0) - (+t.energia_total || 0)) <= Math.max(1, (+t.energia_total || 0) * 0.001);
 
-async function cargarTeoReal() {
-  const card = $('#cardTeo');
-  let d;
-  card.classList.remove('hide');
-  try { d = await datosTeo(); }
-  catch (e) {   // sin la función en la base de datos o con error: se dice, no se esconde
-    $('#chTeo').innerHTML = ''; TEO = null;
-    $('#teoStats').innerHTML = `No se puede calcular el coste teórico: <b>${esc(e.message)}</b>. Si dice que no encuentra «teo_real_anio», ejecuta <b>supabase/coste_teorico.sql</b> en Supabase.`;
-    return;
-  }
-  const meses = d.meses.map((m) => {
-    const R = m.real_neto == null ? null : +m.real_neto, T = teoSuministro(m.teorico);
-    return { ...m, label: MESES[m.mes - 1], a: R, b: T, R, T, completo: teoCompleto(m.teorico) };
-  });
-  const comp = meses.filter((m) => m.R && m.T && m.completo);
-  const tip = (m) => tipRows(`${m.label} ${d.anio}`, [
-    ['Real (facturas)', m.R == null ? 'sin facturas' : fN(m.R) + ' €'],
-    ['Teórico (app)', m.T == null ? 'sin evOS por hora' : fN(m.T) + ' €' + (m.completo ? '' : ' · mes incompleto')],
-    ['Diferencia', m.R && m.T ? `${fN(m.R - m.T)} € · ${fN((m.R - m.T) / m.R * 100, 1)} %` : '—'],
-  ]);
-  groupedChart($('#chTeo'), meses, { fmtAxis: fComp, tipFn: tip, onClick: (m) => { if (m.T != null) location.hash = 'tablas/teorico'; } });
-  const R = comp.reduce((a, m) => a + m.R, 0), T = comp.reduce((a, m) => a + m.T, 0);
-  const sinT = meses.filter((m) => m.R && !m.completo).map((m) => m.label);
-  $('#teoStats').innerHTML = (comp.length
-    ? `En ${comp.length === 1 ? 'el mes' : `los ${comp.length} meses`} con los dos datos (${comp.map((m) => m.label).join(', ')}): real <b>${fN(R)} €</b> · teórico <b>${fN(T)} €</b> · diferencia <b>${fN(R - T)} € (${fN((R - T) / R * 100, 1)} %)</b>.`
-    : 'Todavía no hay ningún mes con facturas y coste teórico a la vez.') +
-    (sinT.length ? ` Sin teórico completo: ${sinT.join(', ')} (vuelve a subir su evOS para calcularlo).` : '');
-}
-
 const TEO_LIN = [['energia_total', 'TOTAL ENERGY (kWh)', 0, 1], ['energia_cpo', 'ENERGY CPO (kWh)', 0], ['energia_otros_cpo', 'OTHER CPO · Moeve (kWh)', 0],
   ['total_coste', 'TOTAL COST', 0, 1], ['total_coste_variable', 'TOTAL VARIABLE COST', 0], ['total_coste_energia', 'TOTAL ENERGY COST', 0],
   ['coste_energia', 'Energy Cost', 0], ['bono_social', 'Bono social', 2], ['alquiler', 'Alquiler Equipo', 0], ['autoconsumo', 'Autoconsumo', 0],
@@ -1938,3 +1897,36 @@ async function abrirControlCups(cups20) {
       `<td class="num">${fN(f.dif_energia, 2)}</td><td class="num">${fN(f.dif_potencia, 2)}</td></tr>`).join('') + '</tbody></table></div>';
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('#cpFiltro button'); if (b) { ST.cpf = b.dataset.f; pintarTablaCp(); } });
+
+// ---------------------------------------------------------------- Costes de Energía: cobrado, debería cobrarse y provisión
+const CPA = {};   // control de precios por año
+async function controlPreciosAnio(anio) { if (!CPA[anio]) CPA[anio] = await SB.rpc('teo_control_precios', { p_anio: anio }); return CPA[anio]; }
+const mesesProv = (d) => Array.from({ length: 12 }, (_, i) => {
+  const m = (d?.meses || []).find((x) => x.mes === i + 1);
+  if (!m) return { mes: i + 1, label: MESES[i], value: null, a: null, b: null };
+  const cobrado = (+m.imp_energia || 0) + (+m.imp_potencia || 0), dif = (+m.dif_energia || 0) + (+m.dif_potencia || 0);
+  return { mes: i + 1, label: MESES[i], m, cobrado, deberia: cobrado - dif, prov: -dif, value: -dif, a: cobrado, b: cobrado - dif };
+});
+async function cargarProvision() {
+  const anio = ST.anio ?? new Date().getFullYear();
+  let d;
+  try { d = await controlPreciosAnio(anio); }
+  catch (e) { $('#provStats').textContent = `No se puede calcular: ${e.message}`; return; }
+  const ms = mesesProv(d);
+  const tip = (x) => tipRows(`${x.label} ${anio}`, x.m ? [['Cobrado', fN(x.cobrado) + ' €'], ['Debería cobrarse', fN(x.deberia) + ' €'],
+    [x.prov >= 0 ? 'A provisionar' : 'A reclamar', fN(Math.abs(x.prov)) + ' €'], ['· energía', fN(-x.m.dif_energia) + ' €'], ['· potencia', fN(-x.m.dif_potencia) + ' €']] : [['', 'sin facturas']]);
+  columnChart($('#chProvMes'), ms, { tipFn: tip });
+  groupedChart($('#chCobrado'), ms, { tipFn: tip });
+  const con = ms.filter((x) => x.m), P = con.reduce((a, x) => a + x.prov, 0);
+  $('#provStats').innerHTML = con.length ? `${anio}, ${con.map((x) => x.label).join('–').replace(/–.*–/, '–')}: cobrado <b>${fN(con.reduce((a, x) => a + x.cobrado, 0))} €</b> · debería <b>${fN(con.reduce((a, x) => a + x.deberia, 0))} €</b> · ${P >= 0 ? 'a provisionar' : 'a reclamar'} <b>${fN(Math.abs(P))} €</b>` : 'Sin facturas con precio en este año.';
+  // tarjeta: último mes cerrado = dos meses antes del actual (Endesa factura a mes vencido)
+  const hoy = new Date(), obj = new Date(hoy.getFullYear(), hoy.getMonth() - 2, 1), oa = obj.getFullYear(), om = obj.getMonth() + 1;
+  let dt; try { dt = await controlPreciosAnio(oa); } catch { dt = null; }
+  let x = mesesProv(dt).find((v) => v.mes === om && v.m), nota = '';
+  if (!x) { const ult = mesesProv(dt).filter((v) => v.m && v.mes < om).at(-1); nota = `${MESES[om - 1].toLowerCase()} aún sin facturas cargadas · dato de ${ult ? MESES[ult.mes - 1].toLowerCase() : '—'}`; x = ult; }
+  if (!x) { $('#kProv').textContent = '—'; $('#kProvSub').textContent = nota; return; }
+  $('#kProvLbl').textContent = `${x.prov >= 0 ? 'Provisión' : 'A reclamar'} · ${MESES[x.mes - 1].toLowerCase()} ${oa}`;
+  $('#kProv').textContent = fN(Math.abs(x.prov)) + ' €';
+  $('#kProvSub').textContent = nota || `cobrado ${fN(x.cobrado)} € · debería ${fN(x.deberia)} €`;
+  $('#tileProv').classList.toggle('alerta', x.prov < 0);
+}

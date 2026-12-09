@@ -441,8 +441,9 @@ returns jsonb language sql stable security definer set search_path = public as $
   select jsonb_build_object(
     'anio', p_anio,
     'facturas', (select count(*) from v), 'sin_maestro', (select count(distinct cups20) from v where not en_maestro),
-    'meses', (select coalesce(jsonb_agg(jsonb_build_object('mes', mes, 'kwh', kwh, 'dif_energia', de, 'dif_potencia', dp, 'imp_energia', ie) order by mes), '[]')
-              from (select mes, round(sum(kwh)) kwh, round(sum(dif_energia), 2) de, round(sum(dif_potencia), 2) dp, round(sum(imp_energia), 2) ie
+    'meses', (select coalesce(jsonb_agg(jsonb_build_object('mes', mes, 'kwh', kwh, 'dif_energia', de, 'dif_potencia', dp, 'imp_energia', ie, 'imp_potencia', ip) order by mes), '[]')
+              from (select mes, round(sum(kwh)) kwh, round(sum(dif_energia), 2) de, round(sum(dif_potencia), 2) dp, round(sum(imp_energia), 2) ie,
+                           round(sum(imp_potencia), 2) ip
                     from v where en_maestro group by mes) s),
     'cups', (select coalesce(jsonb_agg(to_jsonb(s) order by abs(s.dif_total) desc), '[]') from (
                select cups20, max(tarifa) tarifa, max(tarifa_maestro) tarifa_maestro, count(*) facturas, round(sum(kwh)) kwh,

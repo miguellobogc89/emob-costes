@@ -73,7 +73,7 @@
     <!-- ---------- INICIO ---------- -->
     <section class="vista" id="v-inicio">
       <div class="tabs" id="tabsInicio" role="tablist">
-        <button data-t="general">Visión general</button><button data-t="facturas">Facturas</button><button data-t="evos">evOS</button><button data-t="puntos">Puntos</button>
+        <button data-t="general">Visión general</button><button data-t="facturas">Costes de Energía</button><button data-t="evos">evOS</button><button data-t="puntos">Puntos</button>
       </div>
       <div class="pane" data-p="general">
         <div id="genVacio" class="empty hide">
@@ -141,22 +141,21 @@
           </div>
           <div class="card tile"><span class="lbl">Importe sin IVA<button class="info" type="button" aria-label="Qué significa" data-info="Lo pagado por esa electricidad sin IVA. Debajo, el total con IVA.">i</button></span><b id="kNeto">—</b><span class="delta" id="kNetoDelta"></span><span class="muted sm" id="kTotal"></span></div>
           <div class="card tile"><span class="lbl">Coste medio<button class="info" type="button" aria-label="Qué significa" data-info="Importe sin IVA dividido entre los kWh: el precio medio real de cada kWh, incluyendo energía, potencia, alquileres e impuesto eléctrico. Si sube, la luz sale más cara.">i</button></span><b id="kEurKwh">—</b><span class="delta" id="kEurDelta"></span><span class="muted sm">€/kWh sin IVA</span></div>
-          <div class="card tile"><span class="lbl">CUPS facturados<button class="info" type="button" aria-label="Qué significa" data-info="Puntos de suministro (CUPS) con consumo en el periodo. Un mismo CUPS puede alimentar varios puntos de recarga.">i</button></span><b id="kPuntos">—</b><span class="muted sm" id="kFacturas"></span></div>
+          <div class="card tile" id="tileProv"><span class="lbl"><span id="kProvLbl">Provisión · último mes cerrado</span><button class="info" type="button" aria-label="Qué significa" data-info="Último mes cerrado: dos meses antes del actual, porque Endesa factura a mes vencido. Provisión: lo que Endesa debería habernos cobrado (kWh y potencia de sus facturas al precio negociado del maestro de CUPS) menos lo que nos ha cobrado. Si sale negativo, nos han cobrado de más y hay que reclamarlo. Si el mes aún no tiene facturas cargadas, se enseña el último que sí las tiene.">i</button></span><b id="kProv">—</b><span class="muted sm" id="kProvSub"></span></div>
           <div class="card tile"><span class="lbl">Exceso de potencia<button class="info" type="button" aria-label="Qué significa" data-info="Penalización por superar la potencia contratada (por ejemplo, varios coches cargando a la vez). Es dinero evitable ajustando la potencia de esos CUPS o limitando la carga simultánea.">i</button></span><b id="kExceso">—</b><span class="muted sm" id="kExcesoSub"></span></div>
         </div>
 
 
-        <div class="grid g2-1">
-          <div class="card" id="cardTeo">
-          <div class="card-h"><h3>Coste real frente a teórico<button class="info" type="button" aria-label="Qué significa" data-info="Real: importe sin IVA de las facturas de Endesa, repartido por días en su mes de consumo (BT + MT, con las correcciones). Teórico: lo que calcula la app con evOS y los contratos, con las mismas reglas que el SUMMARY de Flo (energía, bono social, alquiler de equipos, autoconsumo y potencia; sin revenue share, que no lo factura Endesa). Ojo: el teórico, como el Excel, valora todos los puntos de evOS (también los que no son NNSS) y no incluye el impuesto eléctrico. Solo hay teórico en los meses con evOS subido después de crear el módulo.">i</button></h3><span class="muted sm">€ sin IVA · BT + MT · mes de consumo · <a href="#tablas/teorico" class="link">ver tabla</a></span></div>
-          <div class="leyenda"><span><i class="sw1"></i>Real (facturas)</span><span><i class="sw2"></i>Teórico (app)</span></div>
-          <div class="chart" id="chTeo"></div>
-          <p class="muted sm" id="teoStats"></p>
-        </div>
+        <div class="grid g2">
           <div class="card">
-            <div class="card-h"><h3>Coste medio por mes<button class="info" type="button" aria-label="Qué significa" data-info="El coste medio (€/kWh sin IVA) mes a mes. Las barras dicen cuánto se consume; esta línea, a qué precio.">i</button></h3><span class="muted sm">€/kWh sin IVA</span></div>
-            <div class="leyenda hide" id="legEur"></div>
-            <div class="chart" id="chEurKwh"></div>
+            <div class="card-h"><h3>Diferencia de energía por mes<button class="info" type="button" aria-label="Qué significa" data-info="Debería cobrarse − cobrado, por mes de la fecha fin de cada factura. Hacia arriba: Endesa nos cobra de menos y hay que provisionarlo, porque acabará cobrándolo. Hacia abajo: nos cobra de más y hay que reclamarlo. Incluye energía y potencia. Solo facturas de baja tensión de CUPS con precio en el maestro (los PDF de media tensión no traen precios).">i</button></h3><span class="muted sm">€ · + provisionar · − reclamar</span></div>
+            <div class="chart" id="chProvMes"></div>
+            <p class="muted sm" id="provStats"></p>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>Comparativa de costes<button class="info" type="button" aria-label="Qué significa" data-info="Cobrado: importe de energía y potencia de las facturas de Endesa. Debería cobrarse: esos mismos kWh y esa misma potencia al precio negociado del maestro de CUPS (energía por periodo P1–P6; potencia, kW por el peaje de su tarifa). Mismas facturas y mismos CUPS en las dos barras. Detalle CUPS a CUPS en Tablas › Control de precios.">i</button></h3><a href="#tablas/precios" class="link sm">Ver por CUPS →</a></div>
+            <div class="leyenda"><span><i class="sw1"></i>Cobrado (facturas)</span><span><i class="sw2"></i>Debería cobrarse (precio negociado)</span></div>
+            <div class="chart" id="chCobrado"></div>
           </div>
         </div>
 
