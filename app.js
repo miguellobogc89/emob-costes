@@ -1020,10 +1020,11 @@ function mesesGenerales(d) {
   const meses = d.mensual.map((m, i) => {
     const x = c ? c.mensual[i] : null;
     // total contra total: todo lo facturado frente a lo entregado en los puntos Public Infra (todo evOS si aún no hay maestro)
-    const F = n(m.pro_kwh), E = c ? n(x.e_nn) : n(m.kwh);   // azul oscura: puntos Public Infra + NNSS (suministro nuestro)
+    // perímetro común: solo CUPS que aparecen en las facturas de Endesa y tienen puntos en evOS (lo nuestro es lo que factura Endesa)
+    const F = c ? n(x.f_per) : n(m.pro_kwh), E = c ? n(x.e_per) : n(m.kwh);
     // celeste: todo evOS con Type = PUBLIC (solo si los ficheros de ese mes ya traen el Type guardado)
     const P = null;   // la barra celeste (evOS Type Public) ya no se pinta
-    return { ...m, x, label: MESES[m.mes - 1], F, E, P, a: F, b: E, c: P, completo: m.dias >= m.dias_mes, cN: n(m.pro_neto) };
+    return { ...m, x, label: MESES[m.mes - 1], F, E, P, a: F, b: E, c: P, completo: m.dias >= m.dias_mes, cN: c ? n(x.f_neto_per) : n(m.pro_neto) };
   });
   // referencia de la comparación: nuestros puntos NNSS (azul oscura); la celeste es solo referencia visual
   for (const m of meses) {
@@ -1075,7 +1076,7 @@ function pintarGeneral(d) {
   const sum = (k) => comp.reduce((a, m) => a + (+m[k] || 0), 0);
   const sx = (k) => comp.reduce((a, m) => a + (+m.x?.[k] || 0), 0);
   const F = sum('F'), Rf = sum('R'), N = sum('cN');
-  const refTxt = 'nuestros puntos NNSS';
+  const refTxt = 'lo entregado en esos mismos CUPS';
   const c = conCruce(d) ? CRUCE : null;
   if (comp.length) {
     const dev = (F - Rf) / F * 100;
@@ -1104,9 +1105,9 @@ function pintarGeneral(d) {
   pintarSospechosos();
   const tip = (m) => tipRows(`${m.label} ${d.anio}`, [
     ['Facturado', m.F == null ? 'sin facturas' : fN(m.F) + ' kWh'],
-    ['Nuestros puntos NNSS', m.E == null ? 'sin datos' : fN(m.E) + ' kWh'],
+    ['Entregado en esos CUPS', m.E == null ? 'sin datos' : fN(m.E) + ' kWh'],
     ['Días con evOS', `${m.dias} de ${m.dias_mes}`],
-    ['Diferencia con NNSS', m.comparable ? `${fN(m.F - m.R)} kWh · ${fN(m.dif, 1)} %` : m.F && m.R ? 'mes incompleto en evOS' : '—'],
+    ['Diferencia', m.comparable ? `${fN(m.F - m.R)} kWh · ${fN(m.dif, 1)} %` : m.F && m.R ? 'mes incompleto en evOS' : '—'],
   ]);
   const irMes = (m) => { if (conCruce(d) && (m.F || m.E)) irACruce(m.mes); };
   $('#lgPublic').classList.toggle('hide', !meses.some((m) => m.P != null));
