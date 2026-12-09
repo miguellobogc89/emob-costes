@@ -872,8 +872,6 @@ async function procesar() {
       progreso(99, 'Revisando refacturaciones y copias…');
       const rs = await SB.rpc('recalcular_sustituidas');
       if (rs?.sustituidas) log(`⇄ ${fN(rs.sustituidas)} filas marcadas como sustituidas (refacturaciones o copias): no se cuentan dos veces`);
-      try { const tp = await SB.rpc('teo_refrescar_precios'); if (tp?.cups) log(`€ Precios y potencias de ${fN(tp.cups)} CUPS actualizados desde las facturas (coste teórico)`); }
-      catch (e) { log(`⚠ No se han actualizado los precios del coste teórico: ${e.message}`); }
       if (tot.guardadas - tot.nuevas) log(`↷ ${fN(tot.guardadas - tot.nuevas)} filas ya estaban guardadas de cargas anteriores, se omiten`);
       log(`＋ ${fN(tot.nuevas)} filas nuevas de facturas guardadas`);
     }
@@ -1534,7 +1532,7 @@ async function verControlTeo(anio, mes) {
   const rep = x ? `<h4 class="mini-h">Réplica del SUMMARY mensual del Excel</h4>` +
     (x.sin_potencia_nominal ? `<p class="note">Hay ${fN(x.sin_potencia_nominal)} filas de este mes subidas sin la potencia nominal: vuelve a subir sus ficheros de evOS para que los ingresos y el revenue share salgan como en el Excel.</p>` : '') +
     `<div class="tbl-wrap"><table class="tbl"><tbody>${LIN.map(([k, t, d, b]) => `<tr><td>${b ? `<b>${t}</b>` : t}</td><td class="num">${b ? `<b>${fN(x[k], d)}</b>` : fN(x[k], d)}</td></tr>`).join('')}</tbody></table></div>` +
-    `<p class="muted sm">Precio de la energía: ${fN(x.kwh_precio_factura)} kWh con la factura del mes · ${fN(x.kwh_precio_factura_anterior)} kWh con la última factura anterior · ${fN(x.kwh_precio_maestro)} kWh con el maestro de Flo (CUPS sin facturas) · ${fN(x.kwh_sin_precio)} kWh a precio por defecto (${fN(x.series_sin_precio)} nº de serie sin CUPS conocido, como en el Excel).</p>` : '';
+    `<p class="muted sm">${fN(x.series)} nº de serie con sesiones; ${fN(x.series_sin_precio)} sin precio de contrato (${fN(x.kwh_sin_precio)} kWh a precio por defecto, como en el Excel).</p>` : '';
   const per = (c.periodos || []).map((p) => `<tr><td>${p.periodo ? 'P' + p.periodo : 'sin calendario'}</td><td class="num">${fN(p.kwh_inicio)}</td><td class="num">${fN(p.kwh_repartido)}</td></tr>`).join('');
   const zonas = (c.zonas || []).map((z) => `${esc(z.zona)} ${fN(z.kwh)} kWh${z.con_calendario ? '' : ' (sin calendario)'}`).join(' · ');
   $('#teoControl').innerHTML = `<b>${MESES_TXT[mes - 1]} ${anio}</b> · evOS ${fN(c.kwh_evos)} kWh · por hora ${fN(c.kwh_horas)} kWh` +

@@ -250,8 +250,7 @@ insert into public.teo_parametros (clave, valor, descripcion) values
   ('peaje_pot_defecto_p6', 0.34, 'Peaje + cargo de potencia P6 por defecto. Valor del Excel')
 on conflict (clave) do nothing;
 
--- Las líneas del SUMMARY mensual del Excel para un mes. Desde el 09/12/2026 los precios y potencias salen de las
--- facturas (teo_precios); el maestro de Flo solo se usa para CUPS sin facturas.
+-- Las líneas del SUMMARY mensual del Excel para un mes.
 --  Energía: kWh de cada nº de serie por periodo (sesión entera en su hora de inicio; calendario de la península para todo;
 --           sábados, domingos y festivos P6) × precio del contrato de su CUPS; si un periodo no tiene precio, el de por defecto.
 --  CUPS de cada nº de serie: el de Salesforce («CUPs XC v3»), como el Excel.
@@ -284,41 +283,27 @@ returns jsonb language sql stable security definer set search_path = public as $
                  sum(ini) filter (where periodo = 4) k4, sum(ini) filter (where periodo = 5) k5, sum(ini) filter (where periodo = 6) k6,
                  sum(case when dia then (ini - alta) * par.vd + alta * par.vd100 else (ini - alta) * par.vn + alta * par.vn100 end) ingresos
           from hp, par group by serial),
-  -- precio de energía: el de la factura de ese CUPS y mes; si aún no hay, la última factura anterior;
-  -- si el CUPS no tiene facturas, el contrato del maestro de Flo; si tampoco, el precio por defecto
-  pre0 as (select s.*, coalesce(r.rs_pct, 0) / 100 rs, r.cups20, fp.anio fa, fp.mes fm,
-                  coalesce(nullif(fp.pe_p1, 0), nullif(t.pe_p1, 0)) x1, coalesce(nullif(fp.pe_p2, 0), nullif(t.pe_p2, 0)) x2,
-                  coalesce(nullif(fp.pe_p3, 0), nullif(t.pe_p3, 0)) x3, coalesce(nullif(fp.pe_p4, 0), nullif(t.pe_p4, 0)) x4,
-                  coalesce(nullif(fp.pe_p5, 0), nullif(t.pe_p5, 0)) x5, coalesce(nullif(fp.pe_p6, 0), nullif(t.pe_p6, 0)) x6,
-                  case when fp.cups20 is not null then case when fp.anio = p_anio and fp.mes = p_mes then 'factura' else 'factura_anterior' end
-                       when coalesce(t.pe_p1, 0) > 0 then 'maestro' else 'defecto' end origen
-           from ser s
-           left join public.teo_rs r on r.numero_serie = s.serial
-           left join public.teo_contratos t on t.cups20 = r.cups20
-           left join lateral (select * from public.teo_precios q where q.cups20 = r.cups20 and (q.anio, q.mes) <= (p_anio, p_mes)
-                              order by q.anio desc, q.mes desc limit 1) fp on true),
-  pre as (select p0.*, (p0.origen <> 'defecto') con_contrato,
-                 case when kwh = 0 then 0 else coalesce(x1, par.d1) end e1, case when kwh = 0 then 0 else coalesce(x2, par.d2) end e2,
-                 case when kwh = 0 then 0 else coalesce(x3, par.d3) end e3, case when kwh = 0 then 0 else coalesce(x4, par.d4) end e4,
-                 case when kwh = 0 then 0 else coalesce(x5, par.d5) end e5, case when kwh = 0 then 0 else coalesce(x6, par.d6) end e6
-          from pre0 p0 cross join par),
+  pre as (select s.*, coalesce(r.rs_pct, 0) / 100 rs, (t.cups20 is not null) con_contrato,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p1, 0) = 0 then par.d1 else t.pe_p1 end e1,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p2, 0) = 0 then par.d2 else t.pe_p2 end e2,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p3, 0) = 0 then par.d3 else t.pe_p3 end e3,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p4, 0) = 0 then par.d4 else t.pe_p4 end e4,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p5, 0) = 0 then par.d5 else t.pe_p5 end e5,
+                 case when s.kwh = 0 then 0 when coalesce(t.pe_p6, 0) = 0 then par.d6 else t.pe_p6 end e6
+          from ser s cross join par
+          left join public.teo_rs r on r.numero_serie = s.serial
+          left join public.teo_contratos t on t.cups20 = r.cups20),
   cos as (select pre.*,
                  coalesce(k1, 0) * e1 + coalesce(k2, 0) * e2 + coalesce(k3, 0) * e3 + coalesce(k4, 0) * e4 + coalesce(k5, 0) * e5 + coalesce(k6, 0) * e6 energia,
                  case when kwh = 0 then 0 else (e4 + e5 + e6) / 3 * par.auto_w / 1000 * 24 * par.dias end autoconsumo,
                  rs * ingresos revenue_share
           from pre, par),
-  -- potencia: kW y precio de la factura del CUPS (mes o última anterior); sin factura, contrato del maestro × peajes de su tarifa
-  pot as (select sum((coalesce(fp.kw_p1, c.pot_p1, 0) * coalesce(nullif(fp.pp_p1, 0), nullif(p1.valor, 0), par.q1)
-                    + coalesce(fp.kw_p2, c.pot_p2, 0) * coalesce(nullif(fp.pp_p2, 0), nullif(p2.valor, 0), par.q2)
-                    + coalesce(fp.kw_p3, c.pot_p3, 0) * coalesce(nullif(fp.pp_p3, 0), nullif(p3.valor, 0), par.q3)
-                    + coalesce(fp.kw_p4, c.pot_p4, 0) * coalesce(nullif(fp.pp_p4, 0), nullif(p4.valor, 0), par.q4)
-                    + coalesce(fp.kw_p5, c.pot_p5, 0) * coalesce(nullif(fp.pp_p5, 0), nullif(p5.valor, 0), par.q5)
-                    + coalesce(fp.kw_p6, c.pot_p6, 0) * coalesce(nullif(fp.pp_p6, 0), nullif(p6.valor, 0), par.q6))
+  pot as (select sum((coalesce(c.pot_p1, 0) * coalesce(nullif(p1.valor, 0), par.q1) + coalesce(c.pot_p2, 0) * coalesce(nullif(p2.valor, 0), par.q2)
+                    + coalesce(c.pot_p3, 0) * coalesce(nullif(p3.valor, 0), par.q3) + coalesce(c.pot_p4, 0) * coalesce(nullif(p4.valor, 0), par.q4)
+                    + coalesce(c.pot_p5, 0) * coalesce(nullif(p5.valor, 0), par.q5) + coalesce(c.pot_p6, 0) * coalesce(nullif(p6.valor, 0), par.q6))
                     / 365 * par.dias) potencia,
                  sum(case when c.tarifa = '3.0TDVE' then par.alq3 when c.tarifa in ('6.1TDVE', '6.2TD') then par.alq6 else 0 end) alquiler
           from public.teo_contratos c cross join par
-          left join lateral (select * from public.teo_precios q where q.cups20 = c.cups20 and (q.anio, q.mes) <= (p_anio, p_mes)
-                             order by q.anio desc, q.mes desc limit 1) fp on true
           left join public.teo_peajes p1 on p1.tarifa = c.tarifa and p1.concepto = 'potencia' and p1.periodo = 1
           left join public.teo_peajes p2 on p2.tarifa = c.tarifa and p2.concepto = 'potencia' and p2.periodo = 2
           left join public.teo_peajes p3 on p3.tarifa = c.tarifa and p3.concepto = 'potencia' and p3.periodo = 3
@@ -330,9 +315,7 @@ returns jsonb language sql stable security definer set search_path = public as $
           from public.evos_agg where anio = p_anio and mes = p_mes),
   t as (select coalesce(sum(energia), 0) energia, coalesce(sum(autoconsumo), 0) autoconsumo, coalesce(sum(revenue_share), 0) rs,
                coalesce(sum(ingresos), 0) ingresos, coalesce(sum(kwh), 0) kwh, count(*) series,
-               count(*) filter (where not con_contrato) series_sin_precio, coalesce(sum(kwh) filter (where not con_contrato), 0) kwh_sin_precio,
-               coalesce(sum(kwh) filter (where origen = 'factura'), 0) kwh_factura, coalesce(sum(kwh) filter (where origen = 'factura_anterior'), 0) kwh_factura_ant,
-               coalesce(sum(kwh) filter (where origen = 'maestro'), 0) kwh_maestro
+               count(*) filter (where not con_contrato) series_sin_precio, coalesce(sum(kwh) filter (where not con_contrato), 0) kwh_sin_precio
         from cos),
   l as (select t.*, pot.potencia, pot.alquiler, par.bono_filas * par.bono_dia * par.dias bono, ene.total, ene.otros, par.dias
         from t, pot, par, ene)
@@ -347,7 +330,6 @@ returns jsonb language sql stable security definer set search_path = public as $
     'total_coste', round(l.energia + l.bono + l.alquiler + l.autoconsumo + l.rs + l.potencia, 2),
     'ingresos', round(l.ingresos, 2), 'margen', round(l.ingresos - (l.energia + l.bono + l.alquiler + l.autoconsumo + l.rs + l.potencia), 2),
     'series', l.series, 'series_sin_precio', l.series_sin_precio, 'kwh_sin_precio', round(l.kwh_sin_precio, 1),
-    'kwh_precio_factura', round(l.kwh_factura, 1), 'kwh_precio_factura_anterior', round(l.kwh_factura_ant, 1), 'kwh_precio_maestro', round(l.kwh_maestro, 1),
     'sin_potencia_nominal', (select count(*) from public.teo_evos_horas where anio = p_anio and mes = p_mes and kwh_ini_100 is null)
   ) from l;
 $$;
@@ -372,65 +354,3 @@ returns jsonb language sql stable security definer set search_path = public as $
 $$;
 grant execute on function public.teo_real_anio(int) to authenticated;
 revoke execute on function public.teo_real_anio(int) from anon, public;
-
--- =====================================================================
---  Precios y potencias reales de cada CUPS y mes, sacados de las facturas
---  (decisión del 09/12/2026: el teórico usa el precio facturado, no el maestro de Flo)
---  Por CUPS y mes de consumo: la factura vigente (sin sustituidas ni excluidas) de emisión más reciente.
---  Precios de energía fuera de 0,01–1,5 €/kWh se descartan (son ceros o datos rotos de la exportación).
--- =====================================================================
-create table if not exists public.teo_precios (
-  cups20 text not null, anio int not null, mes int not null,
-  tarifa text, id_factura text, fecha_emision date, kwh numeric,
-  pe_p1 numeric, pe_p2 numeric, pe_p3 numeric, pe_p4 numeric, pe_p5 numeric, pe_p6 numeric,   -- precio energía €/kWh
-  kw_p1 numeric, kw_p2 numeric, kw_p3 numeric, kw_p4 numeric, kw_p5 numeric, kw_p6 numeric,   -- potencia contratada kW
-  pp_p1 numeric, pp_p2 numeric, pp_p3 numeric, pp_p4 numeric, pp_p5 numeric, pp_p6 numeric,   -- precio potencia €/kW·año
-  primary key (cups20, anio, mes)
-);
-alter table public.teo_precios enable row level security;
-drop policy if exists teo_precios_leer on public.teo_precios;
-create policy teo_precios_leer on public.teo_precios for select to authenticated using (true);
-revoke all on public.teo_precios from anon;
-grant select on public.teo_precios to authenticated;
-
-create or replace function public.teo_num(t text) returns numeric language sql immutable as $$
-  select case when btrim(t) ~ '^-?[0-9]+([.,][0-9]+)?$' then replace(btrim(t), ',', '.')::numeric end;
-$$;
-
-create or replace function public.teo_refrescar_precios()
-returns jsonb language plpgsql security definer set search_path = public as $$
-begin
-  delete from public.teo_precios where true;
-  insert into public.teo_precios
-  with pos as (
-    select c.id, array_agg(array_position(c.columnas, u.n) - 1 order by u.o) p
-    from public.cabeceras c
-    cross join unnest(array['PRECIO ENERGÍA 1','PRECIO ENERGÍA 2','PRECIO ENERGÍA 3','PRECIO ENERGÍA 4','PRECIO ENERGÍA 5','PRECIO ENERGÍA 6',
-      'CANTIDAD (KW) POTENCIA CONTRATADA 1','CANTIDAD (KW) POTENCIA CONTRATADA 2','CANTIDAD (KW) POTENCIA CONTRATADA 3',
-      'CANTIDAD (KW) POTENCIA CONTRATADA 4','CANTIDAD (KW) POTENCIA CONTRATADA 5','CANTIDAD (KW) POTENCIA CONTRATADA 6',
-      'PRECIO POTENCIA CONTRATADA 1','PRECIO POTENCIA CONTRATADA 2','PRECIO POTENCIA CONTRATADA 3',
-      'PRECIO POTENCIA CONTRATADA 4','PRECIO POTENCIA CONTRATADA 5','PRECIO POTENCIA CONTRATADA 6']) with ordinality u(n, o)
-    where 'PRECIO ENERGÍA 1' = any(c.columnas)
-    group by c.id),
-  f as (
-    select upper(left(f.cups, 20)) cups20, f.tarifa, f.id_factura, f.fecha_emision, f.kwh, f.fecha_desde,
-           coalesce(f.fecha_hasta, f.fecha_desde) fecha_hasta,
-           (select array_agg(public.teo_num(f.valores ->> x) order by o) from unnest(pos.p) with ordinality v(x, o)) v
-    from public.facturas_ok f join pos on pos.id = f.cabecera_id
-    where f.estado in ('N', 'R') and f.cups is not null and f.fecha_desde is not null),
-  fm as (
-    select f.*, extract(year from m)::int anio, extract(month from m)::int mes
-    from f cross join lateral generate_series(date_trunc('month', f.fecha_desde), date_trunc('month', f.fecha_hasta), interval '1 month') m
-    where f.v[1] between 0.01 and 1.5),
-  ult as (
-    select distinct on (cups20, anio, mes) * from fm
-    order by cups20, anio, mes, fecha_emision desc nulls last, kwh desc nulls last)
-  select cups20, anio, mes, tarifa, id_factura, fecha_emision, kwh,
-         v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15], v[16], v[17], v[18]
-  from ult;
-  return (select jsonb_build_object('filas', count(*), 'cups', count(distinct cups20), 'desde', min(make_date(anio, mes, 1)), 'hasta', max(make_date(anio, mes, 1)))
-          from public.teo_precios);
-end;
-$$;
-grant execute on function public.teo_refrescar_precios() to authenticated;
-revoke execute on function public.teo_refrescar_precios() from anon, public;
