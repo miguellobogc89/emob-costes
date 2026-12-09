@@ -238,7 +238,7 @@ let COMP_CAMBIO = false;
 function mostrarDash(d) {
   DASH = d;
   if (ST.vista !== 'inicio' || ST.itab !== 'facturas') return;   // se ha cambiado de pantalla mientras cargaba
-  if (!d.vacio) cargarCompMini(); else $('#cardComp').classList.add('hide');
+  if (!d.vacio) cargarTeoReal(); else $('#cardTeo').classList.add('hide');
   $('#vacio').classList.toggle('hide', !d.vacio);
   $('#dash').classList.toggle('hide', !!d.vacio);
   if (!d.vacio) pintarDashboard();
@@ -745,7 +745,7 @@ async function guardarRegla(e) {
   datosCambiados(); await cargarCorrecciones(); toast('Corrección guardada y aplicada');
 }
 /** Tras cambiar datos o correcciones: olvidar cachés y recalcular lo visible */
-function datosCambiados() { PUNTOS.clave = null; DASH = null; COMP_FRESCO = null; EVP = { clave: null, filas: [] }; CRUCE = null; CRUCE_T = null; SINC = { clave: null, filas: [] }; }
+function datosCambiados() { TEO = null; PUNTOS.clave = null; DASH = null; COMP_FRESCO = null; EVP = { clave: null, filas: [] }; CRUCE = null; CRUCE_T = null; SINC = { clave: null, filas: [] }; }
 
 // ---------------------------------------------------------------- CARGAR
 const OK = /\.(xlsx|xlsm|xls|csv|zip)$/i;
@@ -1018,7 +1018,7 @@ function mesesGenerales(d) {
     // total contra total: todo lo facturado frente a lo entregado en los puntos Public Infra (todo evOS si aún no hay maestro)
     const F = n(m.pro_kwh), E = c ? n(x.e_nn) : n(m.kwh);   // azul oscura: puntos Public Infra + NNSS (suministro nuestro)
     // celeste: todo evOS con Type = PUBLIC (solo si los ficheros de ese mes ya traen el Type guardado)
-    const P = c && +x.e_public ? +x.e_public : null;
+    const P = null;   // la barra celeste (evOS Type Public) ya no se pinta
     return { ...m, x, label: MESES[m.mes - 1], F, E, P, a: F, b: E, c: P, completo: m.dias >= m.dias_mes, cN: n(m.pro_neto) };
   });
   // referencia de la comparación: nuestros puntos NNSS (azul oscura); la celeste es solo referencia visual
@@ -1101,7 +1101,6 @@ function pintarGeneral(d) {
   const tip = (m) => tipRows(`${m.label} ${d.anio}`, [
     ['Facturado', m.F == null ? 'sin facturas' : fN(m.F) + ' kWh'],
     ['Nuestros puntos NNSS', m.E == null ? 'sin datos' : fN(m.E) + ' kWh'],
-    ...(m.P != null ? [['evOS Type Public', fN(m.P) + ' kWh']] : m.x && +m.x.e_sin_tipo ? [['evOS Type Public', 'vuelve a subir evOS de este mes']] : []),
     ['Días con evOS', `${m.dias} de ${m.dias_mes}`],
     ['Diferencia con NNSS', m.comparable ? `${fN(m.F - m.R)} kWh · ${fN(m.dif, 1)} %` : m.F && m.R ? 'mes incompleto en evOS' : '—'],
   ]);
@@ -1114,8 +1113,6 @@ function pintarGeneral(d) {
   const av = [];
   const bajo = comp.filter((m) => m.dif < 0);
   if (bajo.length > 2) av.push(['alta', `En <b>${bajo.length} de ${comp.length}</b> meses comparables evOS entrega <b>más</b> energía de la facturada (de ${fN(-Math.max(...bajo.map((m) => m.dif)), 0)} % a ${fN(-Math.min(...bajo.map((m) => m.dif)), 0)} % más). Lo normal sería lo contrario: probablemente faltan facturas (por ejemplo, las de media tensión).`]);
-  const sinTipo = meses.filter((m) => m.x && +m.x.e_sin_tipo);
-  if (sinTipo.length) av.unshift(['', `Para ver la barra celeste (evOS Type Public) en <b>${sinTipo.map((m) => m.label).join(', ')}</b>, vuelve a subir sus ficheros de evOS en «Cargar datos»: se subieron antes de guardar el campo «Type» y sustituyen a los anteriores sin duplicar.`]);
   const sinMT = comp.filter((m) => !+m.pro_kwh_mt);
   if (sinMT.length) av.unshift(['', `${sinMT.length === comp.length ? 'El facturado aún' : `En <b>${sinMT.map((m) => m.label).join(', ')}</b> el facturado`} <b>no incluye facturas de media tensión</b>, pero evOS sí cuenta sus puntos: hasta cargarlas, lo entregado sale de más.`]);
   for (const m of meses) {
@@ -1576,6 +1573,7 @@ const TABS = {
   puntos: 'Puntos de recarga según evOS (por número de serie)',
   sincups: 'Puntos Public Infra del maestro sin CUPS válido',
   cruce: 'Facturado frente a entregado, CUPS a CUPS (según el maestro de puntos de recarga)',
+  teorico: 'Coste teórico calculado por la app con las reglas del SUMMARY de Flo',
   analitico: 'Facturas frente al analítico que monta el equipo',
 };
 // enlaces antiguos -> nueva estructura
@@ -1619,6 +1617,7 @@ function refrescar() {
     else if (ST.tab === 'cups') cargarPuntos();
     else if (ST.tab === 'evos') cargarEvAgg();
     else if (ST.tab === 'puntos') cargarPuntosEv();
+    else if (ST.tab === 'teorico') cargarTablaTeo();
     else if (ST.tab === 'analitico') cargarComparativa();
     else if (ST.tab === 'cruce') cargarCruceTabla();
     else if (ST.tab === 'sincups') cargarSinCups();
@@ -1822,3 +1821,57 @@ function init() {
   else mostrarLogin();
 }
 init();
+
+// ---------------------------------------------------------------- coste teórico: real frente a teórico y tabla
+let TEO = null;   // { anio, meses: [...] }
+async function datosTeo() {
+  const anio = ST.anio ?? new Date().getFullYear();
+  if (!TEO || TEO.anio !== anio) TEO = { anio, meses: (await SB.rpc('teo_real_anio', { p_anio: anio })) || [] };
+  return TEO;
+}
+/** Coste teórico comparable con la factura: todo menos el revenue share (Endesa no lo factura). */
+const teoSuministro = (t) => (t ? (+t.total_coste || 0) - (+t.revenue_share || 0) : null);
+const teoCompleto = (t) => t && Math.abs((+t.kwh_calculados || 0) - (+t.energia_total || 0)) <= Math.max(1, (+t.energia_total || 0) * 0.001);
+
+async function cargarTeoReal() {
+  const card = $('#cardTeo');
+  let d;
+  try { d = await datosTeo(); } catch { card.classList.add('hide'); return; }   // módulo sin instalar
+  card.classList.remove('hide');
+  const meses = d.meses.map((m) => {
+    const R = m.real_neto == null ? null : +m.real_neto, T = teoSuministro(m.teorico);
+    return { ...m, label: MESES[m.mes - 1], a: R, b: T, R, T, completo: teoCompleto(m.teorico) };
+  });
+  const comp = meses.filter((m) => m.R && m.T && m.completo);
+  const tip = (m) => tipRows(`${m.label} ${d.anio}`, [
+    ['Real (facturas)', m.R == null ? 'sin facturas' : fN(m.R) + ' €'],
+    ['Teórico (app)', m.T == null ? 'sin evOS por hora' : fN(m.T) + ' €' + (m.completo ? '' : ' · mes incompleto')],
+    ['Diferencia', m.R && m.T ? `${fN(m.R - m.T)} € · ${fN((m.R - m.T) / m.R * 100, 1)} %` : '—'],
+  ]);
+  groupedChart($('#chTeo'), meses, { fmtAxis: fComp, tipFn: tip, onClick: (m) => { if (m.T != null) location.hash = 'tablas/teorico'; } });
+  const R = comp.reduce((a, m) => a + m.R, 0), T = comp.reduce((a, m) => a + m.T, 0);
+  const sinT = meses.filter((m) => m.R && !m.completo).map((m) => m.label);
+  $('#teoStats').innerHTML = (comp.length
+    ? `En ${comp.length === 1 ? 'el mes' : `los ${comp.length} meses`} con los dos datos (${comp.map((m) => m.label).join(', ')}): real <b>${fN(R)} €</b> · teórico <b>${fN(T)} €</b> · diferencia <b>${fN(R - T)} € (${fN((R - T) / R * 100, 1)} %)</b>.`
+    : 'Todavía no hay ningún mes con facturas y coste teórico a la vez.') +
+    (sinT.length ? ` Sin teórico completo: ${sinT.join(', ')} (vuelve a subir su evOS para calcularlo).` : '');
+}
+
+const TEO_LIN = [['energia_total', 'TOTAL ENERGY (kWh)', 0, 1], ['energia_cpo', 'ENERGY CPO (kWh)', 0], ['energia_otros_cpo', 'OTHER CPO · Moeve (kWh)', 0],
+  ['total_coste', 'TOTAL COST', 0, 1], ['total_coste_variable', 'TOTAL VARIABLE COST', 0], ['total_coste_energia', 'TOTAL ENERGY COST', 0],
+  ['coste_energia', 'Energy Cost', 0], ['bono_social', 'Bono social', 2], ['alquiler', 'Alquiler Equipo', 0], ['autoconsumo', 'Autoconsumo', 0],
+  ['revenue_share', 'TOTAL REV. SHARE', 0], ['potencia', 'TOTAL POWER', 0], ['canon_fijo', 'TOTAL FIXED CANON', 0]];
+async function cargarTablaTeo() {
+  const tb = $('#tbTeo');
+  let d;
+  try { d = await datosTeo(); } catch { tb.innerHTML = '<tbody><tr><td class="muted">El módulo de coste teórico aún no está instalado en la base de datos.</td></tr></tbody>'; return; }
+  const ms = d.meses.filter((m) => m.teorico);
+  $('#teoTabSub').textContent = ms.length ? `${d.anio} · € sin IVA salvo las filas de kWh` : '';
+  if (!ms.length) { tb.innerHTML = `<tbody><tr><td class="muted">No hay coste teórico de ${d.anio}: sube sus ficheros de evOS en «Cargar datos».</td></tr></tbody>`; return; }
+  const tot = (k) => ms.reduce((a, m) => a + (+m.teorico[k] || 0), 0);
+  tb.innerHTML = `<thead><tr><th></th>${ms.map((m) => `<th class="num">${MESES[m.mes - 1]}${teoCompleto(m.teorico) ? '' : ' <span class="tag sust" title="Falta energía por hora de parte del mes: vuelve a subir su evOS">incompleto</span>'}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>` +
+    TEO_LIN.map(([k, t, dec, b]) => { const f = (v) => (b ? `<b>${fN(v, dec)}</b>` : fN(v, dec));
+      return `<tr><td>${b ? `<b>${t}</b>` : t}</td>${ms.map((m) => `<td class="num">${f(+m.teorico[k])}</td>`).join('')}<td class="num">${f(tot(k))}</td></tr>`; }).join('') +
+    `<tr><td>Real (facturas de Endesa, sin IVA)</td>${ms.map((m) => `<td class="num">${fN(m.real_neto)}</td>`).join('')}<td class="num">${fN(ms.reduce((a, m) => a + (+m.real_neto || 0), 0))}</td></tr>` +
+    '</tbody>';
+}

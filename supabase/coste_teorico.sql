@@ -335,3 +335,22 @@ returns jsonb language sql stable security definer set search_path = public as $
 $$;
 grant execute on function public.teo_replica_mes(int, int) to authenticated;
 revoke execute on function public.teo_replica_mes(int, int) from anon, public;
+
+-- =====================================================================
+--  Coste teórico de un año, mes a mes, junto al coste real de las facturas
+--  real: importe sin IVA de las facturas repartido por días en su mes de consumo (BT + MT)
+--  teorico: teo_replica_mes de los meses con energía por hora; «completo» si cubre toda la energía de evOS del mes
+-- =====================================================================
+create or replace function public.teo_real_anio(p_anio int)
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'mes', g.mes,
+           'real_neto', r.neto, 'real_kwh', r.kwh,
+           'teorico', case when exists (select 1 from public.teo_evos_horas h where h.anio = p_anio and h.mes = g.mes)
+                           then public.teo_replica_mes(p_anio, g.mes) end
+         ) order by g.mes), '[]')
+  from generate_series(1, 12) g(mes)
+  left join (select mes, sum(neto) neto, sum(kwh) kwh from public.cache_prorr where anio = p_anio group by mes) r on r.mes = g.mes;
+$$;
+grant execute on function public.teo_real_anio(int) to authenticated;
+revoke execute on function public.teo_real_anio(int) from anon, public;

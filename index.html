@@ -95,7 +95,7 @@
           </div>
           <div class="grid g2-1">
             <div class="card">
-              <div class="card-h"><h3>Energía facturada frente a entregada<button class="info" type="button" aria-label="Qué significa" data-info="Rojo: lo facturado. Azul oscuro: lo entregado en nuestros puntos NNSS (suministro nuestro). Celeste: todo evOS con Type = PUBLIC, como referencia. Pasa el ratón por cada leyenda para ver cómo se monta. Pincha un mes para ver la comparación CUPS a CUPS.">i</button></h3><span class="muted sm">kWh por mes</span></div>
+              <div class="card-h"><h3>Energía facturada frente a entregada<button class="info" type="button" aria-label="Qué significa" data-info="Rojo: lo facturado. Azul oscuro: lo entregado en nuestros puntos NNSS (suministro nuestro). Pasa el ratón por cada leyenda para ver cómo se monta. Pincha un mes para ver la comparación CUPS a CUPS.">i</button></h3><span class="muted sm">kWh por mes</span></div>
               <div class="leyenda gen"><span data-info="Cómo se monta: suma de los kWh de todas las facturas guardadas (Excel de baja tensión + PDF de media tensión), con las correcciones aplicadas y sin las facturas que una refacturación posterior sustituye. Cada factura se reparte entre los meses de su periodo en proporción a los días: una factura del 15/01 al 14/02 va mitad a enero y mitad a febrero. Las rectificativas suman o restan su diferencia en los meses que corrigen. Todo lo facturado es Public Infra."><i class="sw1"></i>Facturado (Endesa)</span><span data-info="Cómo se monta: kWh de las sesiones de evOS de los puntos cuyo nº de serie está en el maestro de puntos de recarga con Business Model = Public Infra y Tipología = NNSS (nuevo suministro: el contrato de luz es nuestro). Se emparejan por nº de serie; si evOS lo trae estropeado en notación científica (6,21E+13) se recupera por aproximación y código postal cuando no hay duda. Cuenta aunque el punto no tenga CUPS. Cada sesión cuenta en el mes en que empieza. Es la barra contra la que se compara lo facturado."><i class="sw2"></i>Entregado: nuestros puntos NNSS</span><span id="lgPublic" class="hide" data-info="Cómo se monta: kWh de todas las sesiones de evOS con Type = PUBLIC, estén o no en el maestro. Incluye puntos públicos cuyo suministro no es nuestro (CPO, O&amp;M, sitios de terceros…), por eso es mayor que la azul. Solo es una referencia visual: no se compara con lo facturado. Aparece en los meses cuyos ficheros de evOS se subieron después de guardar el campo Type."><i class="sw3"></i>evOS Type Public</span></div>
               <div class="chart" id="chGen"></div>
             </div>
@@ -145,9 +145,11 @@
           <div class="card tile"><span class="lbl">Exceso de potencia<button class="info" type="button" aria-label="Qué significa" data-info="Penalización por superar la potencia contratada (por ejemplo, varios coches cargando a la vez). Es dinero evitable ajustando la potencia de esos CUPS o limitando la carga simultánea.">i</button></span><b id="kExceso">—</b><span class="muted sm" id="kExcesoSub"></span></div>
         </div>
 
-        <div class="card comp-mini hide" id="cardComp">
-          <div class="card-h"><h3>Contraste con el analítico del equipo (BT)<button class="info" type="button" aria-label="Qué significa" data-info="Compara lo que sale de las facturas con el Excel que monta el equipo a mano, solo en los meses que hay en ambos. Por mes de consumo. Si la desviación es grande, conviene revisar ese mes en Tablas › Analítico.">i</button></h3><a href="#tablas/analitico" class="link sm">Ver comparativa →</a></div>
-          <div class="comp-stats" id="compStats"></div>
+        <div class="card hide" id="cardTeo">
+          <div class="card-h"><h3>Coste real frente a teórico<button class="info" type="button" aria-label="Qué significa" data-info="Real: importe sin IVA de las facturas de Endesa, repartido por días en su mes de consumo (BT + MT, con las correcciones). Teórico: lo que calcula la app con evOS y los contratos, con las mismas reglas que el SUMMARY de Flo (energía, bono social, alquiler de equipos, autoconsumo y potencia; sin revenue share, que no lo factura Endesa). Ojo: el teórico, como el Excel, valora todos los puntos de evOS (también los que no son NNSS) y no incluye el impuesto eléctrico. Solo hay teórico en los meses con evOS subido después de crear el módulo.">i</button></h3><a href="#tablas/teorico" class="link sm">Ver tabla de costes teóricos →</a></div>
+          <div class="leyenda gen"><span><i class="sw1"></i>Real (facturas)</span><span><i class="sw2"></i>Teórico (app)</span></div>
+          <div class="chart" id="chTeo"></div>
+          <p class="muted sm" id="teoStats"></p>
         </div>
 
         <div class="grid g2-1">
@@ -274,7 +276,7 @@
     <!-- ---------- TABLAS ---------- -->
     <section class="vista hide" id="v-tablas">
       <div class="tabs" id="tabs" role="tablist">
-        <button data-t="bt">Facturas BT</button><button data-t="mt">Facturas MT</button><button data-t="cups">CUPS</button><button data-t="evos">evOS</button><button data-t="puntos">Puntos de recarga</button><button data-t="sincups">Puntos sin CUPS</button><button data-t="analitico">Analítico</button>
+        <button data-t="bt">Facturas BT</button><button data-t="mt">Facturas MT</button><button data-t="cups">CUPS</button><button data-t="evos">evOS</button><button data-t="puntos">Puntos de recarga</button><button data-t="sincups">Puntos sin CUPS</button><button data-t="teorico">Coste teórico</button><button data-t="analitico">Analítico</button>
       </div>
       <div class="pane" data-p="bt mt">
 
@@ -356,6 +358,12 @@
         </div>
         <div class="tbl-wrap big"><table class="tbl" id="tbCruce"></table></div>
         <p class="note">CUPS facturados que tienen puntos de recarga de evOS asignados en el maestro de puntos de recarga. Facturado: kWh de las facturas repartidos por los días de su periodo. Entregado: kWh de las sesiones de evOS en sus puntos. Con «Meses comparables» se suman los meses que evOS cubre enteros. Pincha un CUPS para ver sus facturas y sus puntos de recarga en el mes.</p>
+      </div>
+      </div>
+      <div class="pane" data-p="teorico">
+      <div class="card">
+        <div class="card-h"><h3>Costes teóricos por mes<button class="info" type="button" aria-label="Qué significa" data-info="Las líneas de coste del SUMMARY de Flo, calculadas por la app con los ficheros de evOS y los contratos de cada CUPS, con sus mismas reglas. Solo salen los meses cuyo evOS se subió después de crear el módulo; si un mes sale incompleto, vuelve a subir sus ficheros de evOS.">i</button></h3><span class="muted sm" id="teoTabSub"></span></div>
+        <div class="tbl-wrap"><table class="tbl" id="tbTeo"></table></div>
       </div>
       </div>
       <div class="pane" data-p="analitico">
